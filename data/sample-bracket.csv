@@ -1,0 +1,13 @@
+balloon,category,text_on_drawing,dim_type,nominal,tolerance
+1,size,Overall length 120±0.3,linear,120,±0.3
+2,size,Overall width 80±0.3,linear,80,±0.3
+3,size,Plate thickness 16±0.2,linear,16,±0.2
+4,size,4x mounting holes Ø9 +0.2/-0,diameter,9,+0.2/-0
+5,gdt,Mounting holes position Ø0.3 (M) A B C,,,Ø0.3 (M)
+6,size,Counterbore Ø30 +0.05/-0,diameter,30,+0.05/-0
+7,size,Through bore Ø22±0.1,diameter,22,±0.1
+8,size,Boss Ø50±0.3,diameter,50,±0.3
+9,gdt,Base face flatness 0.1,,,0.1
+10,gdt,Counterbore perpendicularity Ø0.05 A,,,Ø0.05
+11,size,Overall height 50±0.2,linear,50,±0.2
+12,gdt,Boss total runout 0.1 B,,,0.1

@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CAD PMI Studio</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js",
+        "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Toolbar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">⌖</span>
+        <span class="brand-title">CAD PMI Studio</span>
+        <span class="badge badge-subtle" title="Files you open stay on your computer. Links are saved in this browser.">Runs in your browser</span>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="btn-new-project" class="btn btn-primary" title="Clear workspace and start a new project">+ New Project</button>
+        <button id="btn-open-modal" class="btn" title="Open existing workspace files">Open Files</button>
+        <select id="sel-quality" class="select" title="Mesh tessellation quality">
+          <option value="draft">Draft mesh</option>
+          <option value="medium" selected>Medium mesh</option>
+          <option value="high">High mesh</option>
+        </select>
+        <span id="status-pill" class="status-pill">Ready</span>
+      </div>
+
+      <div class="toolbar-group toolbar-right">
+        <button id="btn-validate" class="btn">Validate <span id="val-badge" class="badge hidden">0</span></button>
+        <button id="btn-export-csv" class="btn">CSV</button>
+        <button id="btn-export-ap242" class="btn btn-accent">Export AP242</button>
+      </div>
+    </header>
+
+    <!-- 3-Pane Workspace -->
+    <main class="workspace">
+      <!-- Left: PDF Drawing Viewer -->
+      <section class="pane pane-pdf">
+        <div class="pane-header">
+          <span class="pane-title">Drawing (PDF)</span>
+          <div class="pane-controls">
+            <input id="inp-go-balloon" class="input input-xs" type="number" min="1" placeholder="#" title="Jump to balloon number" />
+            <button id="btn-go-balloon" class="btn btn-xs">Go</button>
+            <button id="btn-pdf-prev" class="btn btn-xs" title="Previous page">◀</button>
+            <span id="pdf-page-label" class="muted-xs">—</span>
+            <button id="btn-pdf-next" class="btn btn-xs" title="Next page">▶</button>
+            <button id="btn-pdf-fit" class="btn btn-xs" title="Fit drawing">Fit</button>
+            <label class="chk-inline" title="Show only numbers detected inside vector circles">
+              <input id="chk-circled-only" type="checkbox" /> Circled
+            </label>
+          </div>
+        </div>
+        <div id="pdf-viewport" class="pdf-viewport">
+          <div id="pdf-empty" class="empty-state">
+            <div class="empty-icon">📄</div>
+            <div>No PDF drawing loaded</div>
+            <button class="btn btn-sm" data-open-modal="1">Open PDF</button>
+          </div>
+          <div id="pdf-stage" class="pdf-stage hidden">
+            <img id="pdf-img" draggable="false" alt="Drawing page" />
+            <div id="pdf-overlays" class="pdf-overlays"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Center: Three.js 3D Viewport -->
+      <section class="pane pane-3d">
+        <div class="pane-header">
+          <span class="pane-title">3D Model <span id="model-name-label" class="muted-xs"></span></span>
+          <div class="pane-controls">
+            <button class="btn btn-xs" data-view="iso">Iso</button>
+            <button class="btn btn-xs" data-view="front">Front</button>
+            <button class="btn btn-xs" data-view="top">Top</button>
+            <button class="btn btn-xs" data-view="right">Right</button>
+            <button id="btn-3d-fit" class="btn btn-xs">Fit</button>
+            <label class="chk-inline"><input id="chk-edges" type="checkbox" checked /> Edges</label>
+            <label class="chk-inline"><input id="chk-pick-to" type="checkbox" /> Pick TO</label>
+          </div>
+        </div>
+        <div id="viewport-3d" class="viewport-3d">
+          <div id="cad-empty" class="empty-state">
+            <div class="empty-icon">🧊</div>
+            <div>No STEP model loaded</div>
+            <button class="btn btn-primary btn-sm" data-open-modal="1">Open STEP</button>
+          </div>
+          <div id="hud-hover" class="hud-chip hidden"></div>
+          <div id="hud-meta" class="hud-meta hidden"></div>
+        </div>
+      </section>
+
+      <!-- Right: Inspector & GD&T Studio -->
+      <aside class="pane pane-inspector">
+        <nav class="tabs">
+          <button class="tab active" data-tab="callout">Callout</button>
+          <button class="tab" data-tab="links">Links <span id="links-count" class="badge badge-subtle">0</span></button>
+          <button class="tab" data-tab="datums">Datums <span id="datums-count" class="badge badge-subtle">0</span></button>
+          <button class="tab" data-tab="validate">Validate</button>
+        </nav>
+
+        <!-- Callout Tab -->
+        <div id="tab-callout" class="tab-panel active">
+          <div class="field-row space-between">
+            <div>
+              <span class="label">Balloon</span>
+              <span id="cur-balloon-badge" class="balloon-pill">None</span>
+            </div>
+            <label class="chk-inline"><input id="chk-reviewed" type="checkbox" checked /> Reviewed</label>
+          </div>
+
+          <div class="field">
+            <label class="label" for="ed-drawing-text">Drawing text</label>
+            <input id="ed-drawing-text" class="input" type="text" placeholder="Optional note or raw callout text" />
+          </div>
+
+          <div class="field">
+            <label class="label" for="sel-callout">Callout type</label>
+            <select id="sel-callout" class="select">
+              <option value="size">Size (diameter / radius)</option>
+              <option value="distance">Distance (FROM → TO faces)</option>
+              <option value="gdt">GD&amp;T Feature Control Frame</option>
+            </select>
+          </div>
+
+          <!-- Size / Distance inputs -->
+          <div id="grp-size">
+            <div class="grid-3">
+              <div class="field" id="grp-dim-type">
+                <label class="label" for="sel-dim-type">Type</label>
+                <select id="sel-dim-type" class="select">
+                  <option value="diameter">Diameter</option>
+                  <option value="radius">Radius</option>
+                  <option value="linear">Linear</option>
+                  <option value="angle">Angle</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="label" for="ed-nominal">Nominal</label>
+                <input id="ed-nominal" class="input" type="text" placeholder="e.g. 10.0" />
+              </div>
+              <div class="field">
+                <label class="label" for="ed-tol">Tolerance</label>
+                <input id="ed-tol" class="input" type="text" placeholder="±0.2" />
+              </div>
+            </div>
+          </div>
+
+          <!-- GD&T inputs -->
+          <div id="grp-gdt" class="hidden">
+            <div id="fcf-preview" class="fcf-preview"></div>
+            <div class="grid-2">
+              <div class="field">
+                <label class="label" for="sel-gdt-kind">Characteristic</label>
+                <select id="sel-gdt-kind" class="select"></select>
+              </div>
+              <div class="field">
+                <label class="label" for="ed-gdt-val">Tolerance value</label>
+                <input id="ed-gdt-val" class="input" type="text" placeholder="e.g. 0.1" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label class="label" for="sel-gdt-mod">Modifier</label>
+                <select id="sel-gdt-mod" class="select">
+                  <option value="">None</option>
+                  <option value="M">Ⓜ MMC (M)</option>
+                  <option value="L">Ⓛ LMC (L)</option>
+                  <option value="F">Ⓕ Free State (F)</option>
+                  <option value="T">Ⓣ Tangent Plane (T)</option>
+                </select>
+              </div>
+              <div class="field flex-end">
+                <label class="chk-inline"><input id="chk-gdt-dia" type="checkbox" /> ⌀ Cylindrical zone</label>
+              </div>
+            </div>
+            <div class="grid-3">
+              <div class="field">
+                <label class="label" for="sel-ref1">Datum 1</label>
+                <select id="sel-ref1" class="select"></select>
+              </div>
+              <div class="field">
+                <label class="label" for="sel-ref2">Datum 2</label>
+                <select id="sel-ref2" class="select"></select>
+              </div>
+              <div class="field">
+                <label class="label" for="sel-ref3">Datum 3</label>
+                <select id="sel-ref3" class="select"></select>
+              </div>
+            </div>
+          </div>
+
+          <hr class="sep" />
+
+          <!-- Picked faces -->
+          <div class="field-row space-between">
+            <span class="label">Picked faces (<span id="picked-count">0</span>)</span>
+            <div class="field-row">
+              <button id="btn-zoom-picks" class="btn btn-xs" title="Zoom 3D view to picked faces">Zoom</button>
+              <button id="btn-clear-picks" class="btn btn-xs">Clear</button>
+            </div>
+          </div>
+          <div id="picked-chips" class="chip-list">
+            <span class="muted-xs">Click faces in the 3D view</span>
+          </div>
+
+          <div id="grp-to-faces" class="hidden">
+            <div class="field-row space-between mt-sm">
+              <span class="label">TO faces (<span id="to-count">0</span>)</span>
+              <button id="btn-clear-to" class="btn btn-xs">Clear</button>
+            </div>
+            <div id="to-chips" class="chip-list">
+              <span class="muted-xs">Toggle "Pick TO" above and click faces</span>
+            </div>
+          </div>
+
+          <!-- Coaxial finder -->
+          <div class="coax-box">
+            <div class="field-row space-between">
+              <button id="btn-find-coax" class="btn btn-xs">Find Coaxial</button>
+              <button id="btn-add-coax-match" class="btn btn-xs hidden">Add matching</button>
+            </div>
+            <div id="coax-list" class="coax-list hidden"></div>
+          </div>
+
+          <div class="action-stack">
+            <button id="btn-link" class="btn btn-primary">Link Faces to Balloon</button>
+            <div class="grid-2">
+              <button id="btn-approve-next" class="btn btn-accent">Approve &amp; Next</button>
+              <button id="btn-unlink" class="btn btn-danger">Unlink</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Links Tab -->
+        <div id="tab-links" class="tab-panel">
+          <div class="field">
+            <input id="ed-links-filter" class="input" type="text" placeholder="Filter balloons or text..." />
+          </div>
+          <div id="links-table" class="list-stack"></div>
+        </div>
+
+        <!-- Datums Tab -->
+        <div id="tab-datums" class="tab-panel">
+          <div class="field-row">
+            <select id="sel-datum-letter" class="select">
+              <option>A</option><option>B</option><option>C</option><option>D</option>
+              <option>E</option><option>F</option><option>G</option><option>H</option>
+            </select>
+            <button id="btn-define-datum" class="btn btn-primary">Set from Picked</button>
+          </div>
+          <div id="datums-list" class="list-stack mt-sm"></div>
+        </div>
+
+        <!-- Validate Tab -->
+        <div id="tab-validate" class="tab-panel">
+          <div class="field-row space-between">
+            <span class="label">Pre-Export PMI Checks</span>
+            <button id="btn-rerun-validate" class="btn btn-xs">Re-check</button>
+          </div>
+          <div id="validate-list" class="list-stack mt-sm"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- New Project / Import Modal -->
+  <div id="modal-new-project" class="modal-backdrop hidden">
+    <div class="modal modal-new">
+      <div class="modal-header">
+        <h3>New Project — Import CAD &amp; PDF</h3>
+        <button id="btn-close-new-modal" class="btn btn-xs">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="label" for="inp-project-name">Project name (optional)</label>
+          <input id="inp-project-name" class="input" type="text" placeholder="e.g. Housing Rev 03 Inspection" />
+        </div>
+
+        <div class="drop-grid">
+          <label id="drop-step" class="drop-zone">
+            <input id="new-inp-step" type="file" accept=".stp,.step" hidden />
+            <div class="drop-icon">🧊</div>
+            <div class="drop-title">STEP CAD Model</div>
+            <div id="new-step-status" class="muted-xs">Drag &amp; drop .stp / .step or click to browse</div>
+          </label>
+
+          <label id="drop-pdf" class="drop-zone">
+            <input id="new-inp-pdf" type="file" accept=".pdf" hidden />
+            <div class="drop-icon">📄</div>
+            <div class="drop-title">Ballooned Drawing</div>
+            <div id="new-pdf-status" class="muted-xs">Drag &amp; drop .pdf or click to browse</div>
+          </label>
+
+          <label id="drop-csv" class="drop-zone">
+            <input id="new-inp-csv" type="file" accept=".csv" hidden />
+            <div class="drop-icon">📋</div>
+            <div class="drop-title">Balloon Table (Optional)</div>
+            <div id="new-csv-status" class="muted-xs">Drag &amp; drop .csv prefill or click to browse</div>
+          </label>
+        </div>
+
+        <div class="new-modal-footer">
+          <button id="btn-clear-workspace" class="btn btn-danger">Clear Window Only</button>
+          <div class="field-row">
+            <button id="btn-cancel-new" class="btn">Cancel</button>
+            <button id="btn-create-project" class="btn btn-primary">Start Project</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Open / Upload Files Modal -->
+  <div id="modal-files" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Open CAD Model &amp; Drawing <span class="muted-xs">Files stay on your computer</span></h3>
+        <button id="btn-close-modal" class="btn btn-xs">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-cols">
+          <div>
+            <div class="field-row space-between mb-xs">
+              <span class="label">STEP Models (.stp / .step)</span>
+              <label class="btn btn-xs">
+                Choose file <input id="inp-upload-step" type="file" accept=".stp,.step" hidden />
+              </label>
+            </div>
+            <div id="list-steps" class="file-list"></div>
+          </div>
+          <div>
+            <div class="field-row space-between mb-xs">
+              <span class="label">PDF Drawings (.pdf)</span>
+              <label class="btn btn-xs">
+                Choose file <input id="inp-upload-pdf" type="file" accept=".pdf" hidden />
+              </label>
+            </div>
+            <div id="list-pdfs" class="file-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Progress Overlay -->
+  <div id="progress-overlay" class="modal-backdrop hidden">
+    <div class="progress-card">
+      <div id="progress-title" class="progress-title">Processing...</div>
+      <div class="progress-meta-row">
+        <span id="progress-pct" class="badge badge-subtle">0%</span>
+        <span id="progress-elapsed" class="muted-xs">00:00</span>
+      </div>
+      <div class="progress-bar"><div id="progress-fill" class="progress-fill animated"></div></div>
+      <div id="progress-msg" class="muted-xs">Please wait</div>
+      <button id="btn-cancel-job" class="btn btn-xs btn-danger mt-sm hidden">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Toast container -->
+  <div id="toast-box" class="toast-box"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

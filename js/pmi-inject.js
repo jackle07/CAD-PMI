@@ -1,0 +1,174 @@
+// Browser port of pmi_inject.py: adds GD&T frames to an AP242 STEP file as text.
+const GT_KINDS = {
+  straightness: ['STRAIGHTNESS_TOLERANCE', 'none'], flatness: ['FLATNESS_TOLERANCE', 'none'],
+  circularity: ['ROUNDNESS_TOLERANCE', 'none'], cylindricity: ['CYLINDRICITY_TOLERANCE', 'none'],
+  position: ['POSITION_TOLERANCE', 'optional'], line_profile: ['LINE_PROFILE_TOLERANCE', 'optional'],
+  surface_profile: ['SURFACE_PROFILE_TOLERANCE', 'optional'], angularity: ['ANGULARITY_TOLERANCE', 'required'],
+  perpendicularity: ['PERPENDICULARITY_TOLERANCE', 'required'], parallelism: ['PARALLELISM_TOLERANCE', 'required'],
+  concentricity: ['CONCENTRICITY_TOLERANCE', 'required'], coaxiality: ['COAXIALITY_TOLERANCE', 'required'],
+  symmetry: ['SYMMETRY_TOLERANCE', 'required'], circular_runout: ['CIRCULAR_RUNOUT_TOLERANCE', 'required'],
+  total_runout: ['TOTAL_RUNOUT_TOLERANCE', 'required'],
+};
+const MODIFIERS = {
+  M: 'MAXIMUM_MATERIAL_REQUIREMENT', L: 'LEAST_MATERIAL_REQUIREMENT', F: 'FREE_STATE', T: 'TANGENT_PLANE',
+};
+const ANALYTIC = ['PLANE', 'CYLINDRICAL_SURFACE', 'CONICAL_SURFACE', 'SPHERICAL_SURFACE', 'TOROIDAL_SURFACE'];
+const FACE_RE = /^#(\d+)\s*=\s*ADVANCED_FACE\(\s*'[^']*'\s*,\s*\([#\d,\s]*\)\s*,\s*#(\d+)\s*,\s*\.[TF]\.\s*\)\s*;/gm;
+const refsOf = (s) => [...s.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+
+export function stepReal(v) {
+  let s = String(Number(v)).toUpperCase();
+  if (!s.includes('.')) s = s.includes('E') ? s.replace('E', '.E') : `${s}.`;
+  return s;
+}
+
+function buildIndex(text) {
+  const pos = new Map();
+  let maxId = 0;
+  for (const m of text.matchAll(/^#(\d+)\s*=/gm)) {
+    const id = Number(m[1]);
+    pos.set(id, m.index);
+    if (id > maxId) maxId = id;
+  }
+  const body = (id) => {
+    const start = pos.get(id);
+    if (start === undefined) return '';
+    const s = text.slice(start, text.indexOf(';', start));
+    return s.slice(s.indexOf('=') + 1).split(/\s+/).filter(Boolean).join(' ');
+  };
+  return { maxId, body };
+}
+
+export function makeSignature(type, radius, vertices) {
+  const cls = ANALYTIC.includes(type) ? type : 'FREEFORM';
+  const rad = radius !== null && radius !== undefined && (cls === 'CYLINDRICAL_SURFACE' || cls === 'SPHERICAL_SURFACE')
+    ? Number(radius).toFixed(3) : '';
+  const fix = (c) => { const s = Number(c).toFixed(3); return s === '-0.000' ? '0.000' : s; };
+  const verts = [...new Set(vertices.map((v) => v.map(fix).join(',')))].sort();
+  return { cls: `${cls}|${rad}`, verts, key: `${cls}|${rad}|${verts.join(';')}` };
+}
+
+function scanFaces(text, idx) {
+  return [...text.matchAll(FACE_RE)].map((m) => {
+    const id = Number(m[1]);
+    const sb = idx.body(Number(m[2]));
+    const type = sb.split('(')[0].trim();
+    const rm = /^(?:CYLINDRICAL_SURFACE|SPHERICAL_SURFACE)\('[^']*',#\d+,([-0-9.E+]+)/.exec(sb);
+    const verts = [];
+    const bounds = /^ADVANCED_FACE\('[^']*',\(([^)]*)\)/.exec(idx.body(id));
+    for (const b of refsOf(bounds ? bounds[1] : '')) {
+      const loop = refsOf(idx.body(b))[0];
+      if (loop === undefined) continue;
+      const lb = idx.body(loop);
+      let vids = [];
+      if (lb.startsWith('VERTEX_LOOP')) vids = refsOf(lb).slice(0, 1);
+      else {
+        for (const oe of refsOf(lb.slice(lb.indexOf('(')))) {
+          const ec = refsOf(idx.body(oe))[0];
+          if (ec !== undefined) vids.push(...refsOf(idx.body(ec)).slice(0, 2));
+        }
+      }
+      for (const v of vids) {
+        const cp = refsOf(idx.body(v))[0];
+        const c = cp === undefined ? null : /\(([^()]*)\)\s*\)?$/.exec(idx.body(cp));
+        if (c) verts.push(c[1].split(','));
+      }
+    }
+    return { id, sig: makeSignature(type, rm ? Number(rm[1]) : null, verts) };
+  });
+}
+
+const push = (map, key, v) => { const a = map.get(key); if (a) a.push(v); else map.set(key, [v]); };
+const isSubset = (small, big) => { const s = new Set(big); return small.every((v) => s.has(v)); };
+
+// Maps model face positions to ADVANCED_FACE ids. Never guesses: a face with no clear match is a problem.
+function matchFaces(fileFaces, modelSigs, wanted) {
+  const bySig = new Map();
+  const modelBySig = new Map();
+  const fileByCls = new Map();
+  const modelByCls = new Map();
+  fileFaces.forEach((f) => { push(bySig, f.sig.key, f.id); push(fileByCls, f.sig.cls, f); });
+  modelSigs.forEach((s, p) => { push(modelBySig, s.key, p); push(modelByCls, s.cls, p); });
+  const cands = (s) => (fileByCls.get(s.cls) || [])
+    .filter((f) => f.sig.verts.length && s.verts.length - f.sig.verts.length <= 2 && isSubset(f.sig.verts, s.verts))
+    .map((f) => f.id);
+  const mapping = new Map();
+  const problems = [];
+  for (const p of wanted) {
+    const s = modelSigs[p];
+    const fids = bySig.get(s.key) || [];
+    const mps = modelBySig.get(s.key);
+    if (fids.length && fids.length === mps.length) { mapping.set(p, fids[mps.indexOf(p)]); continue; }
+    if (fids.length) { problems.push(`face ${p + 1}: ${mps.length} model faces but ${fids.length} file faces share its shape`); continue; }
+    const c = cands(s);
+    if (c.length === 1) { mapping.set(p, c[0]); continue; }
+    if (c.length) {
+      const peers = modelByCls.get(s.cls).filter((q) => !bySig.has(modelSigs[q].key) && cands(modelSigs[q]).join() === c.join());
+      if (peers.length === c.length) { mapping.set(p, c[peers.indexOf(p)]); continue; }
+    }
+    problems.push(`face ${p + 1}: ${c.length} candidate faces in the file`);
+  }
+  return { mapping, problems };
+}
+
+// specs: [{kind, value, positions, datums, dia, mod}], positions index into modelSigs.
+export function injectGdt(text, modelSigs, specs) {
+  const idx = buildIndex(text);
+  const fileFaces = scanFaces(text, idx);
+  const wanted = [...new Set(specs.flatMap((t) => t.positions))].sort((a, b) => a - b);
+  const { mapping, problems } = matchFaces(fileFaces, modelSigs, wanted);
+  if (problems.length) throw new Error(`${problems.length} GD&T face(s) could not be matched: ${problems.slice(0, 4).join('; ')}`);
+
+  const sdr = /^#\d+\s*=\s*SHAPE_DEFINITION_REPRESENTATION\(\s*#(\d+)\s*,\s*#(\d+)\s*\)/m.exec(text);
+  const unit = /^#(\d+)\s*=\s*\(\s*LENGTH_UNIT\(\)\s*NAMED_UNIT\(\*\)\s*SI_UNIT\(\.MILLI\.,\.METRE\.\)\s*\)/m.exec(text);
+  if (!sdr) throw new Error('SHAPE_DEFINITION_REPRESENTATION not found in the STEP file');
+  if (!unit) throw new Error('millimetre length unit not found in the STEP file');
+  const [pds, srep, mm] = [sdr[1], sdr[2], unit[1]];
+  const datumIds = {};
+  for (const m of text.matchAll(/^#(\d+)\s*=\s*DATUM\('[^']*','[^']*',#\d+,\.[TF]\.,'([^']*)'\)/gm)) datumIds[m[2]] = m[1];
+
+  let next = idx.maxId + 1;
+  const lines = [];
+  const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
+  for (const t of specs) {
+    if (!GT_KINDS[t.kind]) throw new Error(`unknown tolerance kind ${t.kind}`);
+    const [ent, mode] = GT_KINDS[t.kind];
+    const refs = (t.datums || []).filter(Boolean);
+    if (!Number.isFinite(t.value)) throw new Error(`${t.kind}: tolerance value is not a number`);
+    if (mode === 'none' && refs.length) throw new Error(`${t.kind} does not take datum references`);
+    if (mode === 'required' && !refs.length) throw new Error(`${t.kind} needs at least one datum reference`);
+    for (const r of refs) if (!datumIds[r]) throw new Error(`${t.kind}: datum ${r} is not in the file`);
+    const mods = MODIFIERS[t.mod] ? [`.${MODIFIERS[t.mod]}.`] : [];
+    const faces = [...new Set(t.positions.map((p) => mapping.get(p)))];
+    let asp;
+    if (faces.length === 1) {
+      asp = add(`SHAPE_ASPECT('','',#${pds},.T.)`);
+      add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${asp},#${srep},#${faces[0]})`);
+    } else {
+      asp = add(`COMPOSITE_SHAPE_ASPECT('','',#${pds},.T.)`);
+      for (const f of faces) {
+        const sa = add(`SHAPE_ASPECT('','',#${pds},.T.)`);
+        add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${sa},#${srep},#${f})`);
+        add(`SHAPE_ASPECT_RELATIONSHIP('',$,#${asp},#${sa})`);
+      }
+    }
+    const mag = add(`LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t.value)}),#${mm})`);
+    let gt;
+    if (refs.length || mods.length) {
+      const parts = [`GEOMETRIC_TOLERANCE('','',#${mag},#${asp})`, `${ent}()`];
+      if (refs.length) {
+        const comps = refs.map((r) => `#${add(`DATUM_REFERENCE_COMPARTMENT('','',#${pds},.F.,#${datumIds[r]},$)`)}`);
+        const ds = add(`DATUM_SYSTEM('','',#${pds},.F.,(${comps.join(',')}))`);
+        parts.push(`GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE((#${ds}))`);
+      }
+      if (mods.length) parts.push(`GEOMETRIC_TOLERANCE_WITH_MODIFIERS((${mods.join(',')}))`);
+      gt = add(`( ${parts.sort().join(' ')} )`);
+    } else gt = add(`${ent}('','',#${mag},#${asp})`);
+    if (t.dia) {
+      const form = add("TOLERANCE_ZONE_FORM('cylindrical or circular')");
+      add(`TOLERANCE_ZONE('','',#${pds},.F.,(#${gt}),#${form})`);
+    }
+  }
+  const end = text.lastIndexOf('ENDSEC;');
+  return `${text.slice(0, end)}${lines.join('\n')}\n${text.slice(end)}`;
+}

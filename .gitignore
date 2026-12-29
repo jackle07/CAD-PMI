@@ -1,0 +1,14 @@
+# Never commit real parts or drawings. Only the invented sample belongs here.
+*.stp
+*.step
+*.STP
+*.STEP
+*.pdf
+*.PDF
+*.csv
+*.links.json
+*.cadproj
+*.cadcache
+!data/sample-bracket.stp
+!data/sample-bracket.pdf
+!data/sample-bracket.csv
