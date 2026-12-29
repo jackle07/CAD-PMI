@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { initMeasureUi } from './js/measure-ui.js';
 import { downloadCsv, downloadStep, pageUrl, samplePaths } from './js/browser-api.js';
 
 // ------------------------------------------------------------------ App State
@@ -561,6 +562,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const dy = e.clientY - pointerDownPos[1];
   pointerDownPos = null;
   if (Math.hypot(dx, dy) > 4) return; // user orbited
+  if (measureUi.click(e)) return; // drawing a measuring path
   const fid = pickFaceAt(e.clientX, e.clientY);
   if (!fid) return;
   const targetSet = $('chk-pick-to').checked ? state.pickedTo : state.picked;
@@ -812,6 +814,7 @@ $('btn-clear-to').addEventListener('click', () => {
 
 async function selectBalloon(n, center = false) {
   state.curBalloon = n;
+  measureUi.select(n);
   $('cur-balloon-badge').textContent = `#${n}`;
   $('inp-go-balloon').value = n;
   state.coaxHighlight.clear();
@@ -1028,6 +1031,7 @@ function applyProject(proj) {
   renderDatumsList();
   renderValidationList();
   renderPdfOverlays();
+  measureUi.refresh();
 }
 
 function renderLinksList() {
@@ -1438,6 +1442,11 @@ $('btn-export-ap242').addEventListener('click', async () => {
     hideProgress();
     toast(e.message, 'err');
   }
+});
+
+// ------------------------------------------------------------------ Measuring paths
+const measureUi = initMeasureUi({
+  state, scene, camera, renderer, apiJson, toast, zoomToFaces, quality: () => $('sel-quality').value,
 });
 
 // ------------------------------------------------------------------ Boot
