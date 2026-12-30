@@ -57,7 +57,7 @@ export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, repo
   const { root } = part;
   const faceOf = (i) => { const id = order[i - 1]; return id ? { id, rep: homes.get(id) } : null; };
   const named = nameFaces(splitter, shown?.names, faceOf);
-  const pmi = writePmi({ links, extra: shown?.extra, dims: shown?.dims, datums, pds, ctx, root, scale: 1 / unitScale(splitter, ctx), next: part.next,
+  const pmi = writePmi({ links, extra: shown?.extra, dims: shown?.dims, names: shown?.charNames, datums, pds, ctx, root, scale: 1 / unitScale(splitter, ctx), next: part.next,
     faceOf: (i) => { const f = faceOf(i); return f && { ...f, name: named.names.get(f.id) }; } });
 
   pmi.lines.unshift(...part.lines);

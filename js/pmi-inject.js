@@ -133,9 +133,10 @@ function writeTolerance({ add, pds, mm, datumIds }, t, faces) {
   const mods = MODIFIERS[t.mod] ? [`.${MODIFIERS[t.mod]}.`] : [];
   const asp = writeAspect(add, pds, faces);
   const mag = add(`LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t.value)}),#${mm})`);
+  const name = stepText(t.name || '');
   let gt;
   if (refs.length || mods.length) {
-    const parts = [`GEOMETRIC_TOLERANCE('','',#${mag},#${asp})`, `${ent}()`];
+    const parts = [`GEOMETRIC_TOLERANCE(${name},'',#${mag},#${asp})`, `${ent}()`];
     if (refs.length) {
       const comps = refs.map((r) => `#${add(`DATUM_REFERENCE_COMPARTMENT('','',#${pds},.F.,#${datumIds[r]},$)`)}`);
       const ds = add(`DATUM_SYSTEM('','',#${pds},.F.,(${comps.join(',')}))`);
@@ -143,7 +144,7 @@ function writeTolerance({ add, pds, mm, datumIds }, t, faces) {
     }
     if (mods.length) parts.push(`GEOMETRIC_TOLERANCE_WITH_MODIFIERS((${mods.join(',')}))`);
     gt = add(`( ${parts.sort().join(' ')} )`);
-  } else gt = add(`${ent}('','',#${mag},#${asp})`);
+  } else gt = add(`${ent}(${name},'',#${mag},#${asp})`);
   if (t.dia) {
     const form = add("TOLERANCE_ZONE_FORM('cylindrical or circular')");
     add(`TOLERANCE_ZONE('','',#${pds},.F.,(#${gt}),#${form})`);
@@ -172,7 +173,8 @@ function writeAspect(add, pds, faces, single = 'SHAPE_ASPECT') {
 // faceOf(i) gives { id, rep } of model face i in the STEP file.
 // dims: what a position, distance or angle is measured between, by callout key (dimensionOf in project-model.js).
 // root (the part's SHAPE_REPRESENTATION) and scale (file length units per millimetre) are needed for the origin of X, Y and Z positions.
-export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ctx, root, scale = 1, next }) {
+// names: the user's name of each characteristic, by callout key.
+export function writePmi({ links, extra = {}, dims = {}, names = {}, datums, faceOf, pds, ctx, root, scale = 1, next }) {
   const lines = [];
   const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
   const notes = [];
@@ -190,6 +192,17 @@ export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ct
     written.set(`d${letter}`, { id: feature, aspects: [feature] });
     counts.datums++;
   }
+  // A characteristic's name goes where AP242 has room for it: the name of a tolerance, the description of a distance or
+  // angle, and an ID on each. The name of a dimension is a fixed word that tells readers its type. IDs must be unique.
+  const used = new Set();
+  const label = (key, id) => {
+    if (!names[key]) return;
+    let name = names[key];
+    for (let i = 2; used.has(name); i++) name = `${names[key]}_${i}`;
+    used.add(name);
+    add(`ID_ATTRIBUTE(${stepText(name)},#${id})`);
+  };
+  const about = (key) => (names[key] ? stepText(names[key]) : '$');
   let deg = 0;
   const degrees = () => {
     if (!deg) {
@@ -240,6 +253,7 @@ export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ct
       const [lo, hi] = [0 - tol[0], tol[1]].map(limit);
       add(`PLUS_MINUS_TOLERANCE(#${add(`TOLERANCE_VALUE(#${lo},#${hi})`)},#${dim})`);
     }
+    label(key, dim);
     written.set(key, { id: dim, aspects });
     counts.dims++;
   };
@@ -255,14 +269,15 @@ export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ct
       const g = L.gdt || {};
       try {
         written.set(key, writeTolerance({ add, pds, mm, datumIds },
-          { kind: g.kind, value: toFloat(g.value) ?? NaN, datums: g.refs, dia: g.dia, mod: g.mod }, faces));
+          { kind: g.kind, value: toFloat(g.value) ?? NaN, datums: g.refs, dia: g.dia, mod: g.mod, name: names[key] }, faces));
+        label(key, written.get(key).id);
         counts.gdt++;
       } catch (e) { notes.push(`${who}: not exported, ${e.message}`); }
     } else if (L.callout === 'distance') {
       const to = facesOf(L.faces2);
       if (!to.length || nominal === null) { notes.push(`${who}: a distance needs TO faces and a numeric nominal, skipped`); continue; }
       const [p, q] = [writeAspect(add, pds, faces), writeAspect(add, pds, to)];
-      dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${p},#${q})`, [p, q], dim?.fixed ? dim.dir : null);
+      dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',${about(key)},#${p},#${q})`, [p, q], dim?.fixed ? dim.dir : null);
     } else if (dim?.type === 'cone') {
       if (!(nominal > 0)) { only('type the angle'); continue; }
       const a = writeAspect(add, pds, faces);
@@ -273,7 +288,7 @@ export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ct
       else if (sides.some((s) => !s.length)) only('it uses a constructed feature');
       else {
         const [p, q] = sides.map((s) => writeAspect(add, pds, s));
-        angular(key, nominal, L.tolerance, `ANGULAR_LOCATION('',$,#${p},#${q},${which(nominal)})`, [p, q]);
+        angular(key, nominal, L.tolerance, `ANGULAR_LOCATION('',${about(key)},#${p},#${q},${which(nominal)})`, [p, q]);
       }
     } else if (['x', 'y', 'z'].includes(dim?.kind)) { // a distance from the origin, measured along the axis
       if (!nominal) only('STEP cannot hold a distance of 0');
@@ -281,7 +296,7 @@ export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ct
       else {
         const [o, p] = [origin(dim.ends[0].p), writeAspect(add, pds, faces)];
         const tol = nominal < 0 && parseToleranceStrict(L.tolerance); // on the minus side the direction turns round, and so do the limits
-        dimension(key, Math.abs(nominal), tol ? [tol[1], tol[0]] : L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${o},#${p})`, [o, p], nominal < 0 ? dim.dir.map((x) => 0 - x) : dim.dir);
+        dimension(key, Math.abs(nominal), tol ? [tol[1], tol[0]] : L.tolerance, `DIMENSIONAL_LOCATION('linear distance',${about(key)},#${o},#${p})`, [o, p], nominal < 0 ? dim.dir.map((x) => 0 - x) : dim.dir);
       }
     } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) only(nominal === null ? 'type the nominal' : '');
     else {
