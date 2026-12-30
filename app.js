@@ -1542,6 +1542,7 @@ function mayDiscard() { // asks when there is unsaved work; true means go on
 }
 
 async function openProject(file) {
+  if (/\.links\.json$/i.test(file.name)) { openLinksDialog(file); return; }
   if (/\.json$/i.test(file.name) && measureUi.loadFile) { await measureUi.loadFile(file); return; }
   if (!(await mayDiscard())) return;
   try {
@@ -1560,6 +1561,43 @@ async function openProject(file) {
     toast(e.message, 'err');
   }
 }
+
+// ------------------------------------------------------------------ Links from the laptop app
+function openLinksDialog(file = null) {
+  if (!state.model) return toast('Open the CAD model first, then load its links', 'err');
+  $('modal-files').classList.add('hidden');
+  $('form-links').reset();
+  $('links-report').classList.add('hidden');
+  if (file) { const t = new DataTransfer(); t.items.add(file); $('inp-links-json').files = t.files; }
+  $('modal-links').classList.remove('hidden');
+}
+function linksReport(lines) {
+  $('links-report').replaceChildren(...lines.map((t) => Object.assign(document.createElement('div'), { textContent: t })));
+  $('links-report').classList.remove('hidden');
+}
+$('btn-open-links').addEventListener('click', () => openLinksDialog());
+$('btn-links-cancel').addEventListener('click', () => $('modal-links').classList.add('hidden'));
+$('modal-links').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('modal-links').classList.add('hidden'); });
+$('form-links').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const [links, view] = [$('inp-links-json').files[0], $('inp-links-view').files[0]];
+  if (!links || !view) return linksReport(['Choose both files first.']);
+  if (!(await mayDiscard())) return;
+  try {
+    await measureUi.settled?.();
+    const fd = new FormData();
+    fd.append('links', links);
+    fd.append('view', view);
+    const res = await apiJson('/api/project/import-links', { method: 'POST', body: fd });
+    measureUi.loadData?.(null);
+    applyProject(res.project);
+    const done = `Loaded ${Object.keys(res.project.links).length} balloon links and ${Object.keys(res.project.datums).length} datums. ${res.faces} of ${res.wanted} linked faces were found.`;
+    if (res.problems.length) linksReport([done, 'Check these and pick the missing faces again:', ...res.problems]);
+    else { $('modal-links').classList.add('hidden'); toast(done, 'ok'); }
+  } catch (err) {
+    linksReport([err.message]);
+  }
+});
 
 $('btn-save-project').addEventListener('click', saveProject);
 $('inp-load-project').addEventListener('change', (e) => {

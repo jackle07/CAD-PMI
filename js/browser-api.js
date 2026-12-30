@@ -1,6 +1,7 @@
 // Answers the app's /api/... calls inside the browser, so the site needs no server.
 // Opened files and all work stay in this tab's memory until the user saves a project file.
 import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
+import { convertLinks } from './laptop-links.js';
 import { PdfDrawing } from './pdf-engine.js';
 
 const SAMPLE = 'sample-bracket';
@@ -219,6 +220,17 @@ async function openProject(file, tick, job) { // reads the whole file first, so 
     return out;
   };
 }
+async function importLinks(b) { // replaces the links, datums, features and callout positions of the open model
+  if (!S.model) fail(400, 'Open the CAD model first, then load its links');
+  const view = b.get('view');
+  const got = convertLinks(await b.get('links').text(), { name: view.name, buf: await view.arrayBuffer() }, { buf: S.model.buf, quality: S.model.quality });
+  S.links = got.links;
+  S.datums = got.datums;
+  S.pmi = {};
+  S.model.entry.work.measure = null;
+  save();
+  return { problems: got.problems, faces: got.faces, wanted: got.wanted, project: project() };
+}
 let openedProject = null;
 const ids = (a) => [...new Set((a || []).map(Number))].sort((x, y) => x - y);
 const listing = (m) => [...m.values()].map((e) => ({ name: e.name, path: e.path || e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
@@ -256,6 +268,7 @@ const routes = [
     Object.assign(S, { model: null, pdf: null, pdfEntry: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null });
     return { ok: true, project: project() };
   }],
+  ['POST', /^\/api\/project\/import-links$/, (_, b) => importLinks(b)],
   ['POST', /^\/api\/project\/save$/, (_, b) => startJob((tick, job) => saveProject(b || {}, tick, job))],
   ['POST', /^\/api\/project\/open$/, (_, b) => startJob(async (tick, job) => { openedProject = await openProject(b.get('file'), tick, job); return {}; })],
   ['POST', /^\/api\/project\/use$/, () => { const use = openedProject || fail(400, 'Open a project file first'); openedProject = null; return use(); }],

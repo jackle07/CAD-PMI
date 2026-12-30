@@ -381,8 +381,32 @@
             <div id="list-pdfs" class="file-list"></div>
           </div>
         </div>
+        <div class="field-row space-between mt-sm">
+          <span class="muted-xs">Already linked balloons in the laptop app?</span>
+          <button id="btn-open-links" class="btn btn-xs">Load laptop links</button>
+        </div>
       </div>
     </div>
+  </div>
+
+  <!-- Links from the laptop app -->
+  <div id="modal-links" class="modal-backdrop hidden" role="dialog" aria-labelledby="links-title">
+    <form id="form-links" class="modal modal-small">
+      <div class="modal-header"><h3 id="links-title">Load links from the laptop app</h3></div>
+      <div class="modal-body">
+        <p>Open the same CAD model here first. Both files stay on your computer.</p>
+        <label class="field"><span class="label">1. Links file, next to your STEP file</span>
+          <span class="muted-xs">Ends in .links.json</span><input id="inp-links-json" type="file" accept=".json,.cadproj" class="input" /></label>
+        <label class="field"><span class="label">2. 3D view of the model, in web\.cache in the laptop app's folder</span>
+          <span class="muted-xs">Ends in .webmesh.bin. It is needed because the two apps number the faces differently.</span><input id="inp-links-view" type="file" accept=".bin" class="input" /></label>
+        <p class="muted-xs">This replaces the links, datums, features and characteristics on the open model.</p>
+        <div id="links-report" class="links-report hidden" role="status"></div>
+        <div class="field-row unsaved-actions">
+          <button id="btn-links-cancel" type="button" class="btn">Close</button>
+          <button type="submit" class="btn btn-primary">Load links</button>
+        </div>
+      </div>
+    </form>
   </div>
 
   <!-- Export -->

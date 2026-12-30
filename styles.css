@@ -404,3 +404,5 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .mp-found .mp-grow { flex-direction: row; align-items: center; gap: 6px; }
 .export-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; line-height: 1.45; cursor: pointer; }
 .export-choice input { margin-top: 3px; }
+#modal-links label.field { display: block; margin-bottom: 14px; } #modal-links label.field .muted-xs { display: block; margin-bottom: 4px; }
+.links-report { border: 1px solid var(--amber); border-radius: 6px; padding: 8px 10px; margin-bottom: 14px; font-size: 13px; line-height: 1.5; max-height: 200px; overflow: auto; }

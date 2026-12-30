@@ -20,6 +20,10 @@ Work in any order. The panel on the right has three steps:
 
 The program is not proven on a machine. Moves are checked against the part only, not fixtures, the probe head or the table. The import into GEOPAK and CALYPSO still has to be tested. Older balloon links open as features and characteristics.
 
+## Links from the laptop app
+
+Open the CAD model, then use **Open Files > Load laptop links**. Choose the `.links.json` file and the laptop app's 3D view of the same model (`web\.cache\<model>.<quality>.webmesh.bin`). Each linked face is found again by its place, size and area, because the two apps number faces differently. Faces that cannot be found with certainty are listed instead of guessed.
+
 ## Export
 
 **Export AP242** offers two files. *CAD with PMI* holds the part, its tolerances and datums, visible callouts and views. *CAD with PMI, features and measuring paths* also holds every feature and path as named curves or points, on the layers "Features" and "Measuring paths". Circles are true circles. How a program shows them depends on that program, and MiCAT Planner has not been tested yet.
