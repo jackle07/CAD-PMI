@@ -1,0 +1,107 @@
+// Coordinate systems: the user names a primary, secondary and tertiary datum and puts the zero where they want it.
+// Works for studio-ui.js, which owns the project and passes in what is needed (ctx). The arithmetic is in project-model.js.
+import * as THREE from 'three';
+import { SYSTEM_DIR, SYSTEM_ZERO, add, cadValue, construct, dirToFrame, dot, featureById, len, newId, sub, systemById, systemFrame, systemFrom, toFrame, tryFrame, tryGeometry, unit } from './project-model.js';
+
+const AXES = ['+X', '-X', '+Y', '-Y', '+Z', '-Z']; const ROLE = ['Primary', 'Secondary', 'Tertiary']; const COLOR = [0xf87171, 0x4ade80, 0x60a5fa]; const CSS = ['#f87171', '#4ade80', '#60a5fa'];
+const HELP = ['The most important one, usually a flat face. It levels the part.', 'Turns the part. Choose a side face or an axis, or a hole.', 'Fixes what is left. With holes as second and third, the line between them turns the part.'];
+const n3 = (v) => { const s = v.toFixed(3); return Number(s) === 0 ? '0.000' : s; };
+
+export function createSystems(ctx) {
+  const { scene, esc, field, button, toast } = ctx; let editing = null; let slot = null; // slot: what the next click on the model fills
+  const layer = new THREE.Group(); scene.add(layer);
+  const P = () => ctx.project(); const cur = () => (editing && P() ? systemById(P(), editing) : null); const geo = (id) => tryGeometry(P(), id).geometry; const nameOf = (id) => featureById(P(), id)?.name || 'missing';
+  const frameOf = (s) => { try { return { frame: systemFrame(P(), s) }; } catch (e) { return { error: e.message }; } };
+
+  // Values that came from the CAD follow the system they are reported in.
+  function follow(change) {
+    const same = P().characteristics.filter((c) => ['x', 'y', 'z', 'distance'].includes(c.kind) && c.nominal !== '' && (() => { const v = cadValue(P(), c); return v !== null && Math.abs(v - Number(c.nominal)) < 0.0006; })());
+    change(); const moved = same.filter((c) => { const v = cadValue(P(), c); if (v === null) return false; const t = String(Number(v.toFixed(3))); if (t === c.nominal) return false; c.nominal = t; return true; });
+    moved.forEach((c) => ctx.syncLink(c)); ctx.changed(); if (moved.length) toast(`${moved.length} position or distance value(s) now in this system`, 'ok');
+  }
+  const made = (op, from, params = {}) => (P().features.find((f) => f.op === op && f.from.join() === from.join()) || construct(P(), { op, from, params })).id;
+  function build(s) { // axes and zero from the chosen datums
+    const ids = s.refs.filter((id) => featureById(P(), id)); if (!ids.length) { Object.assign(s, { spatial: { featureId: '', axis: '+Z' }, planar: { featureId: '', axis: '+X' }, origin: { x: '', y: '', z: '' } }); return; }
+    const [a, b, c] = s.refs; const [ga, gb, gc] = s.refs.map((id) => (id ? geo(id) : null)); let list = ids;
+    const round = (g) => ['point', 'circle', 'sphere', 'slot'].includes(g.kind) || (['cylinder', 'cone', 'line'].includes(g.kind) && Math.abs(dot(g.d, ga.d)) > 0.9); const spot = (id, g) => (['point', 'circle', 'sphere', 'slot'].includes(g.kind) ? id : ga.kind === 'plane' && ['cylinder', 'cone', 'line'].includes(g.kind) && Math.abs(dot(g.d, ga.d)) > 0.9 ? made('intersect', [id, a], { which: '1' }) : null);
+    if (ga && gb && gc && ga.kind === 'plane' && round(gb) && round(gc)) { const [q, r] = [spot(b, gb), spot(c, gc)]; if (q && r && q !== r) list = [a, made('fitline', [q, r]), q]; } // two holes: the line between them gives the direction, the first one the zero
+    const f = systemFrom(list, P(), s.name); Object.assign(s, { spatial: f.spatial, planar: f.planar, origin: f.origin });
+  }
+  const tryBuild = (s) => { try { build(s); } catch (e) { toast(e.message, 'err'); } };
+  function create(refs = []) {
+    const p = P(); p.systems ||= []; let i = 1; while (p.systems.some((x) => x.name === `System_${i}`)) i++;
+    const s = { id: newId(p, 'S'), name: `System_${i}`, refs: [0, 1, 2].map((k) => refs[k] || ''), spatial: { featureId: '', axis: '+Z' }, planar: { featureId: '', axis: '+X' }, origin: { x: '', y: '', z: '' }, shift: [0, 0, 0], turn: 0 };
+    p.systems.push(s); editing = s.id; if (refs.length) tryBuild(s); if (refs.length && frameOf(s).frame) { follow(() => { p.system = s.id; }); return; } slot = refs.length ? null : 'ref0'; ctx.changed();
+  }
+  function setRef(k, id) {
+    const s = cur(); if (id && s.refs.some((x, i) => x === id && i !== k)) { toast('This feature is already one of the datums', 'err'); return; } if (id && k === 0 && !SYSTEM_DIR.includes(geo(id)?.kind)) { toast('The primary datum has to be a plane or an axis', 'err'); return; }
+    const first = P().system !== s.id && !frameOf(s).frame; s.refs[k] = id; slot = id && k < 2 && !s.refs[k + 1] ? `ref${k + 1}` : null;
+    follow(() => { tryBuild(s); if (first && frameOf(s).frame) P().system = s.id; });
+  }
+  function picked(f, hit) { // a click on the model or in the list while something is being chosen
+    const s = cur(); if (!s) { slot = null; return; }
+    if (slot === 'spot') { if (!hit) return; const { frame, error } = frameOf(s); if (!frame) { toast(error, 'err'); return; } const d = toFrame(frame, hit.p); slot = null; follow(() => { s.shift = d.map((v, k) => Math.round(((Number(s.shift[k]) || 0) + v) * 1e4) / 1e4); }); return; }
+    if (!f) return; const g = geo(f.id); if (slot.startsWith('ref')) { setRef(Number(slot[3]), f.id); return; }
+    if (!SYSTEM_ZERO.includes(g?.kind)) { toast('This cannot give a zero', 'err'); return; }
+    const keys = slot === 'zero' ? ['x', 'y', 'z'] : [slot]; const { frame } = frameOf({ ...s, origin: {}, shift: [0, 0, 0] }); const fits = frame ? keys.filter((k) => { try { systemFrame(P(), { ...s, origin: { [k]: f.id }, shift: [0, 0, 0] }); return true; } catch { return false; } }) : keys;
+    if (!fits.length) { toast(`${f.name} cannot give this zero`, 'err'); return; } slot = null; follow(() => { fits.forEach((k) => { s.origin[k] = f.id; }); s.shift = [0, 0, 0]; }); if (fits.length < keys.length) toast(`${f.name} gives the zero of ${fits.join(' and ').toUpperCase()}`, 'ok');
+  }
+
+  // ---------------------------------------------------------------- panel
+  const list = (kinds, value, none) => { const p = P(); const letter = Object.fromEntries(Object.entries(p.datums).map(([l, d]) => [d.featureId, l])); const l = p.features.filter((f) => f.id === value || kinds.includes(geo(f.id)?.kind)).sort((a, b) => (letter[a.id] || 'Z').localeCompare(letter[b.id] || 'Z')); return `<option value="">${none}</option>${l.slice(0, 600).map((f) => `<option value="${f.id}" ${f.id === value ? 'selected' : ''}>${letter[f.id] ? `Datum ${letter[f.id]}: ` : ''}${esc(f.name)}</option>`).join('')}`; };
+  const pickButton = (k) => button('sys-pick', slot === k ? 'Click it...' : 'Pick', `data-slot="${k}" title="Then click it on the model"`, slot === k ? 'btn-primary' : '');
+  function html() {
+    const p = P(); const systems = p.systems || []; const s = cur(); const letters = Object.keys(p.datums).sort();
+    return `<div class="label">3. Coordinate system</div><div class="field-row"><select class="select" data-sys="active" aria-label="Coordinate system in use"><option value="">CAD system</option>${systems.map((x) => `<option value="${x.id}" ${x.id === p.system ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${p.system && editing !== p.system ? button('sys-edit', 'Edit', `data-id="${p.system}"`) : ''}${button('sys-new', '+ New')}</div>
+      ${letters.length && !systems.length ? `<div class="mp-tools">${button('sys-datums', `Make it from datum ${letters.slice(0, 3).join(', ')}`)}</div>` : ''}${s ? editor(s) : ''}`;
+  }
+  function editor(s) {
+    const { frame, error } = frameOf(s); const has = s.refs?.some(Boolean); const refs = s.refs || ['', '', ''];
+    return `<div class="mp-feature on sys-box"><div class="mp-fields">${field('data-sys="name" maxlength="32"', s.name, 'Name', 'text')}<div class="field-row sys-end">${button('sys-done', 'Done', '', 'btn-primary')}${button('sys-del', 'Delete', '', 'btn-danger')}</div></div>
+      ${ROLE.map((t, k) => `<label class="mp-field"><span title="${HELP[k]}">${t} datum</span><span class="field-row"><select class="select" data-sys="ref${k}">${list(k ? SYSTEM_ZERO : SYSTEM_DIR, refs[k], 'None')}</select>${pickButton(`ref${k}`)}</span></label>${slot === `ref${k}` ? `<div class="muted-xs">${HELP[k]}</div>` : ''}`).join('')}
+      ${has && error ? `<div class="mp-warn">${esc(error)}.</div>` : ''}
+      ${!has ? '' : `<div class="label mt-sm">Zero point</div>${['x', 'y', 'z'].map((k, i) => `<div class="field-row sys-zero"><b style="color:${CSS[i]}">${k.toUpperCase()}</b><select class="select" data-sys="zero-${k}" aria-label="Zero of ${k.toUpperCase()}">${list(SYSTEM_ZERO, s.origin?.[k] || '', 'CAD zero')}</select>${pickButton(k)}<input class="input input-xs" type="number" step="any" data-sys="shift${i}" value="${Number(s.shift?.[i]) || 0}" title="Moved by this many mm along ${k.toUpperCase()}" aria-label="Offset ${k.toUpperCase()}" /></div>`).join('')}
+        <div class="mp-tools mt-sm">${button('sys-pick', slot === 'zero' ? 'Click the feature...' : 'Zero on a feature', 'data-slot="zero"', slot === 'zero' ? 'btn-primary' : '')}${button('sys-pick', slot === 'spot' ? 'Click the place...' : 'Zero anywhere on the CAD', 'data-slot="spot"', slot === 'spot' ? 'btn-primary' : '')}</div>
+        <details><summary>Directions</summary><div class="mp-fields"><label class="mp-field"><span>${esc(nameOf(s.spatial.featureId))} points to</span><select class="select" data-sys="axis1">${AXES.map((a) => `<option ${a === s.spatial.axis ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+          ${s.planar.featureId ? `<label class="mp-field"><span>${esc(nameOf(s.planar.featureId))} points to</span><select class="select" data-sys="axis2">${AXES.filter((a) => a[1] !== s.spatial.axis[1]).map((a) => `<option ${a === s.planar.axis ? 'selected' : ''}>${a}</option>`).join('')}</select></label>` : ''}${field('data-sys="turn"', s.turn || 0, `Turned around ${s.spatial.axis[1]} by °`)}</div></details>
+        ${frame ? `<div class="muted-xs">Zero is at CAD ${frame.o.map(n3).join(', ')}.${s.planar.featureId ? '' : ' Without a second direction, X and Y stay as in the CAD.'}</div>` : ''}`}</div>`;
+  }
+  const act = {
+    'sys-new': () => create(), 'sys-datums': () => create(Object.keys(P().datums).sort().slice(0, 3).map((l) => P().datums[l].featureId)), 'sys-edit': (d) => { const s = systemById(P(), d.id); s.refs ||= [s.spatial.featureId, s.planar.featureId, ''].map((x) => x || ''); editing = d.id; slot = null; ctx.render(); }, 'sys-done': () => { editing = null; slot = null; ctx.render(); },
+    'sys-pick': (d) => { slot = slot === d.slot ? null : d.slot; ctx.stopTool(); ctx.render(); },
+    'sys-del': () => { const s = cur(); const own = P().characteristics.filter((c) => c.system === s.id); if (own.length) { toast(`${own.length} characteristic(s) are reported in it`, 'err'); return; } editing = null; slot = null; follow(() => { P().systems = P().systems.filter((x) => x !== s); if (P().system === s.id) P().system = null; }); },
+  };
+  function edited(el) {
+    const k = el.dataset.sys; if (!k) return false; const s = cur(); const v = Number(el.value); const num = el.value !== '' && Number.isFinite(v);
+    if (k === 'active') { const x = systemById(P(), el.value); const { error } = x ? frameOf(x) : {}; if (error) toast(`This system is not complete: ${error}`, 'err'); follow(() => { P().system = x ? x.id : null; }); return true; }
+    if (!s) return true;
+    if (k === 'name') { const t = el.value.trim(); if (t && !P().systems.some((x) => x !== s && x.name === t)) s.name = t; ctx.changed(); } else if (k.startsWith('ref')) setRef(Number(k[3]), el.value);
+    else if (k.startsWith('zero-')) follow(() => { s.origin[k[5]] = el.value; }); else if (k.startsWith('shift')) { if (num) follow(() => { s.shift[k[5]] = v; }); else ctx.render(); } else if (k === 'turn') { if (num) follow(() => { s.turn = v; }); else ctx.render(); }
+    else if (k === 'axis1') follow(() => { s.spatial.axis = el.value; if (s.planar.axis[1] === el.value[1]) s.planar.axis = AXES.find((a) => a[1] !== el.value[1] && a[0] === '+'); }); else if (k === 'axis2') follow(() => { s.planar.axis = el.value; });
+    return true;
+  }
+
+  // ---------------------------------------------------------------- on the model
+  function redraw() {
+    ctx.clear(layer); const p = P(); if (!p) return; const s = cur() || (p.system ? systemById(p, p.system) : null); const { frame } = s ? frameOf(s) : {}; if (!frame) return; const size = ctx.modelSize() * 0.42;
+    ['x', 'y', 'z'].forEach((k, i) => {
+      const a = new THREE.ArrowHelper(new THREE.Vector3(...frame[k]), new THREE.Vector3(...frame.o), size, COLOR[i], size * 0.16, size * 0.07); a.traverse((x) => { x.renderOrder = 13; x.raycast = () => {}; if (x.material) { x.material.depthTest = false; x.material.transparent = true; } }); layer.add(a); ctx.label(k.toUpperCase(), add(frame.o, frame[k], size * 1.04), CSS[i], layer);
+    });
+    ctx.draw(layer, [frame.o], 0xffffff, { line: false, size: 9 });
+  }
+
+  // ---------------------------------------------------------------- nominal values of one feature
+  function nominals(f) {
+    const p = P(); const { geometry: g } = tryGeometry(p, f.id); if (!g) return ''; const { frame, error } = tryFrame(p); const s = p.system ? systemById(p, p.system) : null; const at = (q) => toFrame(frame, q); const mm = (t, v) => [t, `${n3(v)} mm`]; const deg = (t, v) => [t, `${n3(v)}°`];
+    const xyz = (t, q) => `<tr><th>${t}</th>${at(q).map((v) => `<td>${n3(v)}</td>`).join('')}</tr>`; const D = Math.PI / 180; const place = []; const more = []; const { patch } = f.op ? {} : ctx.shape(f) || {};
+    if (['cylinder', 'cone'].includes(g.kind)) { place.push(xyz('Middle', g.p), xyz('Start', add(g.p, g.d, g.h0)), xyz('End', add(g.p, g.d, g.h1))); if (g.kind === 'cone') place.push(xyz('Tip', g.apex)); } else if (g.kind === 'line') place.push(xyz('Middle', g.p), xyz('Start', g.a), xyz('End', g.b)); else if (g.kind === 'curve') place.push(xyz('Start', g.pts[0]), xyz('End', g.pts[g.pts.length - 1])); else place.push(xyz(g.kind === 'surface' ? 'Centre' : 'Position', g.p));
+    const d = g.d && g.kind !== 'surface' ? unit(dirToFrame(frame, g.d)) : null; const dirs = d ? `<tr><th>${g.kind === 'plane' ? 'Normal' : 'Direction'}</th>${d.map((v) => `<td>${v.toFixed(5).replace(/^-(0\.0+)$/, '$1')}</td>`).join('')}</tr><tr><th>Angle to axis</th>${d.map((v) => `<td>${n3(Math.acos(Math.max(-1, Math.min(1, v))) / D)}°</td>`).join('')}</tr>` : '';
+    if (g.r !== undefined && !['cone', 'ellipse'].includes(g.kind)) more.push(mm('Diameter', 2 * g.r), mm('Radius', g.r));
+    if (g.kind === 'cone') { const t = Math.tan((g.angle / 2) * D); const w = [g.h0, g.h1].map((h) => 2 * Math.abs(dot(sub(add(g.p, g.d, h), g.apex), g.d)) * t); more.push(deg('Cone angle', g.angle), deg('Half angle', g.angle / 2), mm('Diameter at start', w[0]), mm('Diameter at end', w[1])); }
+    if (['cylinder', 'cone'].includes(g.kind)) more.push(mm('Length', g.h1 - g.h0)); if (g.kind === 'line') more.push(mm('Length', len(sub(g.b, g.a)))); if (g.kind === 'slot') more.push(mm('Width', g.width), mm('Length', g.length)); if (g.kind === 'ellipse') more.push(mm('Long diameter', 2 * g.r), mm('Short diameter', 2 * g.r2));
+    if (g.kind === 'plane') more.push(mm('Distance from zero', Math.abs(dot(at(g.p), d)))); if (patch) more.push(['Area on the CAD', `${patch.area.toFixed(2)} mm²`]); if (['cylinder', 'cone', 'sphere', 'circle'].includes(g.kind) && g.inner !== undefined) more.push(['Side', g.inner ? 'Inside (hole)' : 'Outside (shaft)']);
+    if (['plane', 'cylinder', 'circle', 'sphere', 'line'].includes(g.kind)) more.push([{ plane: 'Flatness', cylinder: 'Cylindricity', line: 'Straightness' }[g.kind] || 'Roundness', '0.000 mm']);
+    return `<div class="nominals"><div class="label">Nominal values <span class="muted-xs">in ${esc(s ? s.name : 'the CAD system')}</span></div>${error ? `<div class="mp-warn">The system is not complete: ${esc(error)}. These are CAD values.</div>` : ''}<table><tr><td></td>${['X', 'Y', 'Z'].map((k, i) => `<th style="color:${CSS[i]}">${k}</th>`).join('')}</tr>${place.join('')}${dirs}</table><table>${more.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join('')}</table></div>`;
+  }
+  return { html, act, edited, redraw, nominals, create, picked, slot: () => (cur() ? slot : null), cancel: () => { slot = null; }, active: () => (P()?.system ? systemById(P(), P().system) : null), reset: () => { editing = null; slot = null; ctx.clear(layer); } };
+}
