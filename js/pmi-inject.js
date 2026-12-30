@@ -1,4 +1,6 @@
 // Browser port of pmi_inject.py: adds GD&T frames to an AP242 STEP file as text.
+import { parseToleranceStrict, toFloat } from './project-core.js';
+
 const GT_KINDS = {
   straightness: ['STRAIGHTNESS_TOLERANCE', 'none'], flatness: ['FLATNESS_TOLERANCE', 'none'],
   circularity: ['ROUNDNESS_TOLERANCE', 'none'], cylindricity: ['CYLINDRICITY_TOLERANCE', 'none'],
@@ -111,6 +113,113 @@ function matchFaces(fileFaces, modelSigs, wanted) {
   return { mapping, problems };
 }
 
+// Writes one feature control frame. ctx: { add, pds, mm, datumIds }, faces: [{ id, rep }].
+function writeTolerance({ add, pds, mm, datumIds }, t, faces) {
+  if (!GT_KINDS[t.kind]) throw new Error(`unknown tolerance kind ${t.kind}`);
+  const [ent, mode] = GT_KINDS[t.kind];
+  const refs = (t.datums || []).filter(Boolean);
+  if (!Number.isFinite(t.value)) throw new Error(`${t.kind}: tolerance value is not a number`);
+  if (mode === 'none' && refs.length) throw new Error(`${t.kind} does not take datum references`);
+  if (mode === 'required' && !refs.length) throw new Error(`${t.kind} needs at least one datum reference`);
+  for (const r of refs) if (!datumIds[r]) throw new Error(`${t.kind}: datum ${r} is not in the file`);
+  const mods = MODIFIERS[t.mod] ? [`.${MODIFIERS[t.mod]}.`] : [];
+  const asp = writeAspect(add, pds, faces);
+  const mag = add(`LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t.value)}),#${mm})`);
+  let gt;
+  if (refs.length || mods.length) {
+    const parts = [`GEOMETRIC_TOLERANCE('','',#${mag},#${asp})`, `${ent}()`];
+    if (refs.length) {
+      const comps = refs.map((r) => `#${add(`DATUM_REFERENCE_COMPARTMENT('','',#${pds},.F.,#${datumIds[r]},$)`)}`);
+      const ds = add(`DATUM_SYSTEM('','',#${pds},.F.,(${comps.join(',')}))`);
+      parts.push(`GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE((#${ds}))`);
+    }
+    if (mods.length) parts.push(`GEOMETRIC_TOLERANCE_WITH_MODIFIERS((${mods.join(',')}))`);
+    gt = add(`( ${parts.sort().join(' ')} )`);
+  } else gt = add(`${ent}('','',#${mag},#${asp})`);
+  if (t.dia) {
+    const form = add("TOLERANCE_ZONE_FORM('cylindrical or circular')");
+    add(`TOLERANCE_ZONE('','',#${pds},.F.,(#${gt}),#${form})`);
+  }
+  return { id: gt, aspects: [asp] };
+}
+
+// Ties a feature to one or more faces of the model.
+function writeAspect(add, pds, faces, single = 'SHAPE_ASPECT') {
+  const one = (f, type) => {
+    const sa = add(`${type}('','',#${pds},.T.)`);
+    add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${sa},#${f.rep},#${f.id})`);
+    return sa;
+  };
+  if (faces.length === 1) return one(faces[0], single);
+  const all = add(single === 'DATUM_FEATURE'
+    ? `( COMPOSITE_SHAPE_ASPECT() DATUM_FEATURE() SHAPE_ASPECT('','',#${pds},.T.) )` : `COMPOSITE_SHAPE_ASPECT('','',#${pds},.T.)`);
+  for (const f of faces) {
+    const sa = one(f, 'SHAPE_ASPECT');
+    add(`SHAPE_ASPECT_RELATIONSHIP('',$,#${all},#${sa})`);
+  }
+  return all;
+}
+
+// Writes datums, dimensions and tolerances as new entities, starting at number `next`.
+// faceOf(i) gives { id, rep } of model face i in the STEP file.
+export function writePmi({ links, datums, faceOf, pds, ctx, next }) {
+  const lines = [];
+  const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
+  const notes = [];
+  const counts = { dims: 0, datums: 0, gdt: 0 };
+  const written = new Map(); // "b12" or "dA" -> { id, aspects }
+  const facesOf = (ids) => [...new Map((ids || []).map(faceOf).filter(Boolean).map((f) => [f.id, f])).values()];
+  const mm = add('( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )');
+  const datumIds = {};
+  for (const letter of Object.keys(datums).sort()) {
+    const faces = facesOf(datums[letter].faces);
+    if (!faces.length) { notes.push(`Datum ${letter}: no usable faces, skipped`); continue; }
+    const feature = writeAspect(add, pds, faces, 'DATUM_FEATURE');
+    datumIds[letter] = add(`DATUM('','',#${pds},.F.,'${letter}')`);
+    add(`SHAPE_ASPECT_RELATIONSHIP('',$,#${feature},#${datumIds[letter]})`);
+    written.set(`d${letter}`, { id: feature, aspects: [feature] });
+    counts.datums++;
+  }
+  const dimension = (key, nominal, tolText, entity, aspects) => {
+    const v = add(`( LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(${stepReal(nominal)}),#${mm}) REPRESENTATION_ITEM('nominal value') )`);
+    const rep = add(`SHAPE_DIMENSION_REPRESENTATION('',(#${v}),#${ctx})`);
+    const dim = add(entity);
+    add(`DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#${dim},#${rep})`);
+    const tol = parseToleranceStrict(tolText);
+    if (tol) {
+      const [lo, hi] = tol.map((t) => add(`MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t)}),#${mm})`));
+      add(`PLUS_MINUS_TOLERANCE(#${add(`TOLERANCE_VALUE(#${lo},#${hi})`)},#${dim})`);
+    }
+    written.set(key, { id: dim, aspects });
+    counts.dims++;
+  };
+  for (const b of Object.keys(links).map(Number).sort((p, q) => p - q)) {
+    const L = links[b];
+    const faces = facesOf(L.faces);
+    const nominal = toFloat(L.nominal);
+    const key = `b${b}`;
+    if (!faces.length) notes.push(`Balloon ${b}: no usable faces, skipped`);
+    else if (L.callout === 'gdt') {
+      const g = L.gdt || {};
+      try {
+        written.set(key, writeTolerance({ add, pds, mm, datumIds },
+          { kind: g.kind, value: toFloat(g.value) ?? NaN, datums: g.refs, dia: g.dia, mod: g.mod }, faces));
+        counts.gdt++;
+      } catch (e) { notes.push(`Balloon ${b}: not exported, ${e.message}`); }
+    } else if (L.callout === 'distance') {
+      const to = facesOf(L.faces2);
+      if (!to.length || nominal === null) { notes.push(`Balloon ${b}: a distance needs TO faces and a numeric nominal, skipped`); continue; }
+      const [p, q] = [writeAspect(add, pds, faces), writeAspect(add, pds, to)];
+      dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${p},#${q})`, [p, q]);
+    } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) notes.push(`Balloon ${b}: this size type is not exported`);
+    else {
+      const a = writeAspect(add, pds, faces);
+      dimension(key, nominal, L.tolerance, `DIMENSIONAL_SIZE(#${a},'${L.dim_type}')`, [a]);
+    }
+  }
+  return { lines, next, notes, counts, written };
+}
+
 // specs: [{kind, value, positions, datums, dia, mod}], positions index into modelSigs.
 export function injectGdt(text, modelSigs, specs) {
   const idx = buildIndex(text);
@@ -131,43 +240,8 @@ export function injectGdt(text, modelSigs, specs) {
   const lines = [];
   const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
   for (const t of specs) {
-    if (!GT_KINDS[t.kind]) throw new Error(`unknown tolerance kind ${t.kind}`);
-    const [ent, mode] = GT_KINDS[t.kind];
-    const refs = (t.datums || []).filter(Boolean);
-    if (!Number.isFinite(t.value)) throw new Error(`${t.kind}: tolerance value is not a number`);
-    if (mode === 'none' && refs.length) throw new Error(`${t.kind} does not take datum references`);
-    if (mode === 'required' && !refs.length) throw new Error(`${t.kind} needs at least one datum reference`);
-    for (const r of refs) if (!datumIds[r]) throw new Error(`${t.kind}: datum ${r} is not in the file`);
-    const mods = MODIFIERS[t.mod] ? [`.${MODIFIERS[t.mod]}.`] : [];
-    const faces = [...new Set(t.positions.map((p) => mapping.get(p)))];
-    let asp;
-    if (faces.length === 1) {
-      asp = add(`SHAPE_ASPECT('','',#${pds},.T.)`);
-      add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${asp},#${srep},#${faces[0]})`);
-    } else {
-      asp = add(`COMPOSITE_SHAPE_ASPECT('','',#${pds},.T.)`);
-      for (const f of faces) {
-        const sa = add(`SHAPE_ASPECT('','',#${pds},.T.)`);
-        add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${sa},#${srep},#${f})`);
-        add(`SHAPE_ASPECT_RELATIONSHIP('',$,#${asp},#${sa})`);
-      }
-    }
-    const mag = add(`LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t.value)}),#${mm})`);
-    let gt;
-    if (refs.length || mods.length) {
-      const parts = [`GEOMETRIC_TOLERANCE('','',#${mag},#${asp})`, `${ent}()`];
-      if (refs.length) {
-        const comps = refs.map((r) => `#${add(`DATUM_REFERENCE_COMPARTMENT('','',#${pds},.F.,#${datumIds[r]},$)`)}`);
-        const ds = add(`DATUM_SYSTEM('','',#${pds},.F.,(${comps.join(',')}))`);
-        parts.push(`GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE((#${ds}))`);
-      }
-      if (mods.length) parts.push(`GEOMETRIC_TOLERANCE_WITH_MODIFIERS((${mods.join(',')}))`);
-      gt = add(`( ${parts.sort().join(' ')} )`);
-    } else gt = add(`${ent}('','',#${mag},#${asp})`);
-    if (t.dia) {
-      const form = add("TOLERANCE_ZONE_FORM('cylindrical or circular')");
-      add(`TOLERANCE_ZONE('','',#${pds},.F.,(#${gt}),#${form})`);
-    }
+    const faces = [...new Set(t.positions.map((p) => mapping.get(p)))].map((id) => ({ id, rep: srep }));
+    writeTolerance({ add, pds, mm, datumIds }, t, faces);
   }
   const end = text.lastIndexOf('ENDSEC;');
   return `${text.slice(0, end)}${lines.join('\n')}\n${text.slice(end)}`;
