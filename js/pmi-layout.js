@@ -96,7 +96,7 @@ export function describe(key, link, faces) {
 }
 
 // geom: { verts(id) -> [[x,y,z]...], tris(id) -> [[p,q,r]...], normal(id) -> unit vector or null, min, max }
-function autoView(d, link, faces, geom, alone) {
+function autoView(d, link, faces, geom, alone, old) {
   const id = link.faces[0];
   const f = faces[id];
   const pick = (list, score) => list.map((v) => [score(v), v]).sort((a, b) => a[0] - b[0])[0][1];
@@ -108,7 +108,9 @@ function autoView(d, link, faces, geom, alone) {
     const a = [f.ax, f.ay, f.az];
     const best = Math.max(...STANDARD_VIEWS.map((v) => Math.abs(dot(v.n, a))));
     const corners = [geom.min, geom.max];
-    return pick(STANDARD_VIEWS.filter((v) => Math.abs(dot(v.n, a)) > best - 1e-6), (v) => {
+    const along = STANDARD_VIEWS.filter((v) => Math.abs(dot(v.n, a)) > best - 1e-6);
+    if (!old && geom.opens) { const seen = along.find((v) => geom.opens(id, v.n)); if (seen) return seen; } // a through hole is shown from the front
+    return pick(along, (v) => {
       const outer = [0, 1, 2].reduce((s, i) => s + Math.max(corners[0][i] * v.n[i], corners[1][i] * v.n[i]), 0);
       return outer - Math.max(...geom.verts(id).map((p) => dot(p, v.n))); // the open end is nearest the outside
     });
@@ -203,11 +205,12 @@ function placeOn(id, frame, geom, h, side, only = true) {
 }
 const nearestOn = (id, geom, p) => surfacePoints(id, geom).reduce((m, q) => { const d = Math.hypot(...q.p.map((x, i) => x - p[i])); return !m || d < m.d ? { ...q, p, d } : m; }, null);
 
-// The same plane as the view, turned just enough to hold direction n, so a triangle can stand on its surface.
+// The same plane as the view, turned just enough to hold direction n.
 function frameWith(frame, n) {
   const k = dot(frame.n, n);
   if (Math.abs(k) < 1e-6) return frame;
-  const m = unit(frame.n.map((x, i) => x - k * n[i]));
+  const m = Math.abs(k) > 0.999 ? unit(frame.v.map((x, i) => x - dot(frame.v, n) * n[i])) : unit(frame.n.map((x, i) => x - k * n[i]));
+  if (Math.abs(k) > 0.999) return { n: m, v: n, u: cross(n, m) };
   const v = unit(frame.v.map((x, i) => x - dot(frame.v, m) * m[i]));
   return { n: m, v, u: cross(v, m) };
 }
@@ -317,32 +320,233 @@ function withLeaders(row, at, tips, h, datum, below = [], ways = []) {
   return { lines, tris };
 }
 
-function distanceLines(row, at, p, q, D, h) {
+// ------------------------------------------------------------------ dimensions: linear and angular
+const along2 = (a, b) => a[0] * b[0] + a[1] * b[1];
+const halfOf = (row, d, h) => (Math.abs(d[0]) * row.w) / 2 + (Math.abs(d[1]) * row.h) / 2 + 0.4 * h;
+
+// Links without measured features (older files): the same data from the faces.
+function dimensionFromFaces(link, faces) {
+  if (link.callout !== 'distance' || !link.faces2.length) return null;
+  const ends = [link.faces[0], link.faces2[0]].map((id) => { const f = faces[id]; return { kind: f.type, p: [f.x, f.y, f.z], d: f.type === 'plane' || isRound(f) ? [f.ax, f.ay, f.az] : null, faces: [id] }; });
+  if (ends.some((e) => e.p.some((x) => !Number.isFinite(x)))) return null;
+  const w = ends[1].p.map((x, i) => x - ends[0].p[i]);
+  const plane = ends.find((e) => e.kind === 'plane');
+  let dir = plane?.d;
+  if (!dir) {
+    const axis = ends.find((e) => e.d)?.d;
+    const q = axis ? w.map((x, i) => x - axis[i] * dot(w, axis)) : w;
+    dir = Math.hypot(...q) > 1e-6 ? unit(q) : unit(w);
+  }
+  return { type: 'linear', kind: 'distance', ends, dir };
+}
+const usable = (dim) => {
+  if (!dim) return false;
+  const [a, b] = dim.ends;
+  if (dim.type === 'angle') return Math.hypot(...cross(a.d, b.d)) > 1e-3;
+  return Math.hypot(...dim.dir) > 0.5 && Math.abs(dot(dim.dir, b.p.map((x, i) => x - a.p[i]))) > 1e-4;
+};
+const isAxis = (end) => Boolean(end.d) && end.kind !== 'plane';
+
+// The view that shows the measured direction or angle in its true size; down the axis when it is between holes.
+function dimView(dim, geom) {
+  if (dim.type === 'angle') {
+    const c = unit(cross(dim.ends[0].d, dim.ends[1].d));
+    return STANDARD_VIEWS.map((v, i) => [-Math.abs(dot(v.n, c)) + i * 1e-3, v]).sort((a, b) => a[0] - b[0])[0][1];
+  }
+  const main = ['front', 'right', 'top', 'back', 'left', 'bottom'];
+  const score = (v) => 4 * Math.max(0, Math.abs(dot(v.n, dim.dir)) - 0.02) + main.indexOf(v.id) * 0.05
+    + dim.ends.reduce((s, e) => s + (isAxis(e) ? (Math.abs(dot(v.n, e.d)) > 0.99 ? (e.faces.length && !e.made && geom.opens && !geom.opens(e.faces[0], v.n) ? 0 : -0.6) : 0) : 0), 0);
+  return STANDARD_VIEWS.map((v) => [score(v), v]).sort((a, b) => a[0] - b[0])[0][1];
+}
+
+// Where an extension line starts, for a dimension line on side S (2D) of the points. bare: on a centre, so no gap.
+function endPoint(end, frame, geom, S) {
+  const id = end.made ? null : end.faces[0];
+  const S3 = [0, 1, 2].map((i) => frame.u[i] * S[0] + frame.v[i] * S[1]);
+  if (end.kind === 'plane') { // from the face's edge on that side
+    const edge = id && geom.verts(id).reduce((m, p) => { const s = dot(p, S3) + 1e-3 * dot(p, frame.n); return !m || s > m.s ? { p, s } : m; }, null);
+    return { p: edge?.p || end.p };
+  }
+  if (!isAxis(end) || !id) return { p: end.p, bare: true };
+  const verts = end.faces.flatMap((f) => geom.verts(f));
+  const far = (d) => verts.reduce((m, p) => Math.max(m, dot(p, d)), -Infinity);
+  const k = dot(end.d, frame.n);
+  if (Math.abs(k) > 0.99) return { p: end.p.map((x, i) => x + (end.d[i] * (far(frame.n) - dot(end.p, frame.n))) / k), bare: true, mark: true };
+  const m = dot(end.d, S3);
+  return Math.abs(m) > 0.99 ? { p: end.p.map((x, i) => x + (end.d[i] * (far(S3) - dot(end.p, S3))) / m) } : { p: end.p, bare: true };
+}
+
+function setLinear(e, geom, S) {
+  const lift = geom.diag * 0.0012; // just above the face, so that the lines are not lost in it
+  e.ends2 = e.dim.ends.map((end) => endPoint(end, e.frame, geom, S));
+  e.pts = e.ends2.map((x) => x.p);
+  e.depth = Math.max(...e.pts.map((p) => dot(p, e.frame.n))) + lift;
+}
+
+function placeLinear(e, geom, h, taken, crowd) {
+  e.frame = frameWith(e.frame, e.dim.dir);
+  const D = to2d(e.frame, e.dim.dir);
   const N = [-D[1], D[0]];
-  const along = (a, b) => a[0] * b[0] + a[1] * b[1];
-  const [s0, s1] = [along(p, D), along(q, D)];
-  const t = along(at, N);
+  e.D = D;
+  const box = boxCorners(geom).map((p) => to2d(e.frame, p));
+  const deep = (Math.abs(N[0]) * e.row.w + Math.abs(N[1]) * e.row.h) / 2;
+  let best = null;
+  for (const s of [1, -1]) {
+    const S = [N[0] * s, N[1] * s];
+    const main = Math.abs(S[1]) > Math.abs(S[0]) ? S[1] < 0 : S[0] < 0; // below and left when nothing speaks against it
+    setLinear(e, geom, S);
+    const pts = e.pts.map((p) => to2d(e.frame, p));
+    const edge = Math.max(...box.map((p) => along2(p, S)));
+    const [lo, hi] = pts.map((p) => along2(p, D)).sort((a, b) => a - b);
+    const reach = pts.reduce((m, p) => m + edge - along2(p, S), 0) / geom.diag;
+    for (let k = 0; k < 9; k++) {
+      const t = edge + 2.2 * h + deep + k * 1.3 * h;
+      const at = [0, 1].map((i) => (D[i] * (lo + hi)) / 2 + S[i] * t);
+      const mine = dimArea(at, D, lo, hi, e.row, h);
+      const hits = taken.filter((o) => Math.abs(dot(o.n, e.frame.n)) > 0.999 && apart(o, mine) < 0.9 * h).length;
+      const cost = hits * 10 + k * 0.4 + reach * 4 + (main ? 0 : 0.5) + crowd(S) * 0.3;
+      if (!best || cost < best.cost - 1e-9) best = { cost, at, S, mine };
+    }
+  }
+  setLinear(e, geom, best.S);
+  e.at = best.at;
+  taken.push(best.mine);
+  best.mine.n = e.frame.n;
+  e.auto = e.at;
+  if (!e.set.text) return; // moved by hand; its first place stays reserved, so the others do not jump
+  const rough = e.dim.ends.map((x) => to2d(e.frame, x.p));
+  const [r0, r1] = rough.map((p) => along2(p, N));
+  e.at = [...e.set.text];
+  const s = along2(e.at, N) >= (r0 + r1) / 2 ? 1 : -1;
+  setLinear(e, geom, [N[0] * s, N[1] * s]);
+  const [a, b] = e.pts.map((p) => along2(to2d(e.frame, p), D));
+  const off = (a + b) / 2 - along2(e.at, D);
+  if (Math.abs(off) < 0.7 * h) e.at = [e.at[0] + D[0] * off, e.at[1] + D[1] * off]; // settles in the middle
+}
+const boxCorners = (geom) => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [0, 1, 2].map((i) => ((k >> i) & 1 ? geom.max[i] : geom.min[i])));
+// The room a dimension takes: boxes [x0, y0, x1, y1] for its text and along its line.
+function dimArea(at, D, lo, hi, row, h) {
+  const boxes = [[at[0] - row.w / 2, at[1] - row.h / 2, at[0] + row.w / 2, at[1] + row.h / 2]];
+  const c = along2(at, D);
+  const n = Math.max(1, Math.ceil((hi - lo) / (2 * h)));
+  for (let i = 0; i <= n; i++) {
+    const s = lo + ((hi - lo) * i) / n - c;
+    const p = [at[0] + D[0] * s, at[1] + D[1] * s];
+    boxes.push([p[0] - 0.3 * h, p[1] - 0.3 * h, p[0] + 0.3 * h, p[1] + 0.3 * h]);
+  }
+  return { boxes };
+}
+const apart = (a, b) => { let m = Infinity; for (const p of a.boxes) for (const q of b.boxes) m = Math.min(m, Math.max(p[0] - q[2], q[0] - p[2], p[1] - q[3], q[1] - p[3])); return m; };
+
+function linearLines(e, h) {
+  const { row, at, D } = e;
+  const N = [-D[1], D[0]];
+  const pts = e.pts.map((p) => to2d(e.frame, p));
+  const [s0, s1] = pts.map((p) => along2(p, D));
+  const t = along2(at, N);
   const pt = (s, r) => [D[0] * s + N[0] * r, D[1] * s + N[1] * r];
   const lines = moved(row.lines, ...at);
-  for (const [a, s] of [[p, s0], [q, s1]]) {
-    const r = along(a, N);
+  for (const [i, s] of [s0, s1].entries()) {
+    const r = along2(pts[i], N);
     const dir = Math.sign(t - r) || 1;
-    if (Math.abs(t - r) > 0.4 * h) lines.push([pt(s, r + dir * 0.4 * h), pt(s, t + dir * 0.6 * h)]);
+    const gap = e.ends2[i].bare ? 0 : 0.4 * h;
+    if (Math.abs(t - r) > gap + 0.1 * h) lines.push([pt(s, r + dir * gap), pt(s, t + dir * 0.6 * h)]);
+    if (e.ends2[i].mark) lines.push([pt(s - 0.45 * h, r), pt(s + 0.45 * h, r)], [pt(s, r - dir * 0.45 * h), pt(s, r)]);
   }
-  const half = Math.abs(D[0]) * row.w / 2 + Math.abs(D[1]) * row.h / 2 + 0.4 * h;
-  const c = along(at, D);
+  const half = halfOf(row, D, h);
+  const c = along2(at, D);
   const [lo, hi] = [Math.min(s0, s1), Math.max(s0, s1)];
-  const outside = hi - lo < 2 * half + 3 * h && c > lo && c < hi; // no room between the arrows: text sits over the gap
-  const from = outside ? lo - 2 * h : lo;
-  const to = outside ? hi + 2 * h : hi;
+  const between = c > lo && c < hi;
+  const outside = hi - lo < (between ? 2 * half : 0) + 3 * h; // no room between the arrows: they point in from outside
   const A = arrow(pt(lo, t), pt(outside ? lo - h : hi, t), h);
   const B = arrow(pt(hi, t), pt(outside ? hi + h : lo, t), h);
-  if (outside) lines.push([pt(from, t), pt(lo - 0.9 * h, t)], [pt(hi + 0.9 * h, t), pt(to, t)]);
-  else {
-    const segs = [[Math.min(lo, c), Math.min(c - half, hi)], [Math.max(c + half, lo), Math.max(hi, c)]];
-    for (const [a, b] of segs) if (b - a > 1e-9 && b > lo - 1e-9 + (c < lo ? -Infinity : 0)) lines.push([pt(a, t), pt(b, t)]);
+  const runs = [];
+  if (outside) runs.push([lo - 2 * h, lo - 0.9 * h], [hi + 0.9 * h, hi + 2 * h]);
+  if (!between || !outside) runs.push([outside ? lo : lo + 0.9 * h, outside ? hi : hi - 0.9 * h]);
+  if (!between) runs.push(c < lo ? [c + half, outside ? lo - 0.9 * h : lo] : [outside ? hi + 0.9 * h : hi, c - half]);
+  for (const [a, b] of runs) { // the line stops on both sides of the text
+    for (const [x, y] of [[a, Math.min(b, c - half)], [Math.max(a, c + half), b]]) if (y - x > 1e-9) lines.push([pt(x, t), pt(y, t)]);
   }
   return { lines, tris: [A.tri, B.tri] };
+}
+
+// An angle: an arc about the point where both sides meet, seen square on.
+function placeAngle(e, geom, h, taken) {
+  const [a, b] = e.dim.ends;
+  let n = unit(cross(a.d, b.d));
+  if (dot(n, e.frame.n) < 0) n = n.map((x) => -x);
+  const k = dot(e.frame.v, n);
+  const v = Math.abs(k) > 0.999 ? unit(e.frame.n.map((x, i) => x - dot(e.frame.n, n) * n[i])) : unit(e.frame.v.map((x, i) => x - k * n[i]));
+  e.frame = { n, v, u: cross(v, n) };
+  const f = e.frame;
+  const side = [a, b].map((end) => {
+    const verts = end.faces.flatMap((id) => geom.verts(id));
+    const mid = verts.length && !end.made ? [0, 1, 2].map((i) => verts.reduce((s, p) => s + p[i], 0) / verts.length) : end.p;
+    return { p: to2d(f, end.p), mid: to2d(f, mid), d: to2d(f, end.kind === 'plane' ? cross(n, end.d) : end.d), verts: verts.map((p) => to2d(f, p)), top: Math.max(...(verts.length ? verts : [end.p]).map((p) => dot(p, n))) };
+  });
+  const [A, B] = side;
+  const den = A.d[0] * B.d[1] - A.d[1] * B.d[0];
+  const s = ((B.p[0] - A.p[0]) * B.d[1] - (B.p[1] - A.p[1]) * B.d[0]) / den;
+  const V = [A.p[0] + A.d[0] * s, A.p[1] + A.d[1] * s];
+  const ray = (q) => { const m = along2([q.mid[0] - V[0], q.mid[1] - V[1]], q.d) < 0 ? -1 : 1; const l = Math.hypot(...q.d) || 1; return [(q.d[0] * m) / l, (q.d[1] * m) / l]; };
+  let [ra, rb] = side.map(ray);
+  const want = Number(String(e.link.nominal ?? '').replace(',', '.').replace('°', ''));
+  const now = (Math.acos(Math.max(-1, Math.min(1, along2(ra, rb)))) * 180) / Math.PI;
+  if (Number.isFinite(want) && Math.abs(180 - now - want) < Math.abs(now - want) - 1e-6) rb = rb.map((x) => -x);
+  if (e.set.text) { // on the other side of the corner the same angle stands between the lines drawn on
+    const w = [e.set.text[0] - V[0], e.set.text[1] - V[1]];
+    if (along2(w, [ra[0] + rb[0], ra[1] + rb[1]]) < 0) [ra, rb] = [ra, rb].map((r) => r.map((x) => -x));
+  }
+  if (ra[0] * rb[1] - ra[1] * rb[0] < 0) { [ra, rb] = [rb, ra]; side.reverse(); }
+  const reach = [ra, rb].map((r, i) => { const l = side[i].verts.map((p) => along2([p[0] - V[0], p[1] - V[1]], r)); return l.length ? [Math.max(0, Math.min(...l)), Math.max(0, ...l)] : [0, 0]; });
+  const start = Math.atan2(ra[1], ra[0]);
+  const sweep = Math.acos(Math.max(-1, Math.min(1, along2(ra, rb))));
+  e.ang = { V, start, sweep, reach };
+  e.depth = Math.max(A.top, B.top) + geom.diag * 0.0012;
+  e.pts = [a.p, b.p];
+  const box = boxCorners(geom).map((p) => to2d(f, p));
+  const m = start + sweep / 2;
+  let best = null;
+  const across = (k) => [Math.min(...box.map((p) => p[k])), Math.max(...box.map((p) => p[k]))];
+  const [[x0, x1], [y0, y1]] = [across(0), across(1)];
+  for (const turn of [0, Math.PI]) for (let i = 0; i < 14; i++) { // between the sides, or opposite between their extensions when that is clear of the part
+    const R = Math.max(5 * h, turn ? 0 : Math.min(...reach.map((r) => r[1])) + 2 * h) + i * 1.5 * h;
+    const at = [V[0] + R * Math.cos(m + turn), V[1] + R * Math.sin(m + turn)];
+    const mine = { n, boxes: [[at[0] - e.row.w / 2, at[1] - e.row.h / 2, at[0] + e.row.w / 2, at[1] + e.row.h / 2]] };
+    const cost = i * 0.4 + (turn ? 0.3 : 0) + (at[0] > x0 && at[0] < x1 && at[1] > y0 && at[1] < y1 ? 3 : 0) + 10 * taken.filter((o) => Math.abs(dot(o.n, n)) > 0.999 && apart(o, mine) < 0.5 * h).length;
+    if (!best || cost < best.cost) best = { cost, at, mine, turn };
+  }
+  e.at = e.set.text || best.at;
+  e.auto = best.at;
+  if (best.turn && !e.set.text) e.ang = { V, start: start + Math.PI, sweep, reach: reach.map(() => [0, 0]) };
+  taken.push(best.mine);
+}
+function angleLines(e, h) {
+  const { row, at, ang: { V, start, sweep, reach } } = e;
+  const lines = moved(row.lines, ...at);
+  const w = [at[0] - V[0], at[1] - V[1]];
+  const R = Math.max(Math.hypot(...w), 0.5 * h);
+  const pt = (t, r = R) => [V[0] + r * Math.cos(t), V[1] + r * Math.sin(t)];
+  let c = Math.atan2(w[1], w[0]) - start; // the text's place on the arc, 0 at the first side
+  while (c < sweep / 2 - Math.PI) c += 2 * Math.PI;
+  while (c > sweep / 2 + Math.PI) c -= 2 * Math.PI;
+  const half = Math.min(1.4, halfOf(row, [-w[1] / R, w[0] / R], h) / R);
+  const head = Math.min(0.9, (0.9 * h) / R);
+  for (const [i, t] of [start, start + sweep].entries()) {
+    const [near, far] = reach[i];
+    if (R > far) lines.push([pt(t, far + (far ? 0.4 * h : 0)), pt(t, R + 0.6 * h)]);
+    else if (R < near) lines.push([pt(t, Math.max(0, near - 0.4 * h)), pt(t, Math.max(0, R - 0.6 * h))]);
+  }
+  const between = c > 0 && c < sweep;
+  const outside = sweep < (between ? 2 * half : 0) + 3.2 * head;
+  const arc2 = (x, y) => { const k = Math.max(2, Math.ceil(((y - x) * 180) / Math.PI / 4)); lines.push(Array.from({ length: k + 1 }, (_, i) => pt(start + x + ((y - x) * i) / k))); };
+  const tris = [arrow(pt(start), pt(start + (outside ? -head : head)), h).tri, arrow(pt(start + sweep), pt(start + sweep + (outside ? head : -head)), h).tri];
+  const runs = [];
+  if (outside) runs.push([-2.2 * head, -head], [sweep + head, sweep + 2.2 * head]);
+  if (!between || !outside) runs.push([outside ? 0 : head, outside ? sweep : sweep - head]);
+  if (!between) runs.push(c < 0 ? [c + half, outside ? -head : 0] : [sweep + (outside ? head : 0), c - half]);
+  for (const [a, b] of runs) for (const [x, y] of [[a, Math.min(b, c - half)], [Math.max(a, c + half), b]]) if (y - x > 1e-6) arc2(x, y);
+  return { lines, tris };
 }
 
 export function pmiHeight(geom, pmi) {
@@ -356,7 +560,8 @@ export function allViews(pmi) {
 // Returns one entry per callout: { key, head, headAt, name, kind, stepType, view, frame, depth, lines, tris, box, leaders }.
 // head is the callout that leads its block (often itself): it carries the leader lines and the position.
 // extra holds characteristics that have no balloon number, by their id.
-export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
+// dims: what each distance, position and angle is measured between, by callout key (see dimensionOf).
+export function buildCallouts({ links, extra = {}, datums, dims = {}, faces, geom, pmi }) {
   const h = pmiHeight(geom, pmi);
   const views = allViews(pmi);
   const entries = [
@@ -369,10 +574,13 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
   for (const [, L] of entries) uses.set(place(L), (uses.get(place(L)) || 0) + 1);
   const list = entries.map(([key, L]) => {
     const link = { ...L, faces: L.faces.filter((f) => faces[f]), faces2: (L.faces2 || []).filter((f) => faces[f]) };
-    const d = describe(key, link, faces);
+    const found = key[0] === 'd' || link.callout === 'gdt' ? null : dims[key] || dimensionFromFaces(link, faces);
+    const dim = usable(found) ? found : null;
+    const d = describe(key, dim ? { ...link, kind: dim.kind } : link, faces);
+    if (dim) d.stepType = dim.type === 'angle' ? 'angular dimension' : 'linear dimension';
     const set = (pmi.items || {})[key] || {};
-    const view = views.find((v) => v.id === set.view) || autoView(d, link, faces, geom, d.kind === 'datum' && uses.get(place(L)) === 1);
-    return { key, link, d, set, view, frame: frameOf(view), row: cells(d.parts, h, d.framed) };
+    const view = views.find((v) => v.id === set.view) || (dim ? dimView(dim, geom) : autoView(d, link, faces, geom, d.kind === 'datum' && uses.get(place(L)) === 1, Boolean(set.text || set.leaders)));
+    return { key, link, d, dim, set, view, frame: frameOf(view), row: cells(d.parts, h, d.framed) };
   });
   const out = [];
   for (const view of views) {
@@ -385,12 +593,12 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
     const [v0, v1] = [Math.min(...uv.map((p) => p[1])), Math.max(...uv.map((p) => p[1]))];
     const mid = [(u0 + u1) / 2, (v0 + v1) / 2];
     const sides = { 1: [], '-1': [] };
-    let [left, below] = [0, 0];
+    const taken = []; // room used by dimensions and datum symbols
     // Callouts on the same faces form one block: size, then feature control frames, then the datum symbol.
     const blocks = new Map();
     const rank = { size: 0, gdt: 1, datum: 2 };
     for (const e of [...group].sort((a, b) => (rank[a.d.kind] ?? 9) - (rank[b.d.kind] ?? 9))) {
-      if (e.d.kind === 'distance' || e.set.hidden) continue;
+      if (e.dim || e.d.kind === 'distance' || e.set.hidden) continue;
       const id = [...e.link.faces].sort((a, b) => a - b).join();
       const head = blocks.get(id);
       if (!head) { blocks.set(id, e); e.below = []; e.blockH = e.row.h; e.blockW = e.row.w; continue; }
@@ -406,25 +614,14 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
     for (const e of group) {
       if (e.head) continue;
       const { link, set, row } = e;
-      const D3 = e.d.kind === 'distance' && link.faces2.length ? geom.normal(link.faces[0]) : null;
-      const D = D3 && to2d(frame, D3);
-      const other = D3 && geom.normal(link.faces2[0]);
-      if (D && Math.hypot(...D) > 0.999 && other && Math.abs(dot(D3, other)) > 0.999) {
-        const out2 = Math.abs(D[0]) > Math.abs(D[1]) ? [0, -1] : [-1, 0];
-        e.pts = [link.faces[0], link.faces2[0]].map((id) => anchorOn(id, frame, geom, ...out2));
-        e.D = D;
-        e.depth = Math.max(...e.pts.map((p) => dot(p, frame.n)));
-        const [p, q] = e.pts.map((x) => to2d(frame, x));
-        e.at = set.text || (out2[1] ? [(p[0] + q[0]) / 2, v0 - h * (3 + 2.6 * below++)]
-          : [u0 - row.w / 2 - h * 2.5 - left++ * (row.w + h), (p[1] + q[1]) / 2]);
-        continue;
-      }
+      if (e.dim) continue; // after the others
       if (e.d.kind === 'datum' && !(e.below || []).length && placeDatum(e, geom, faces, h)) {
         for (let i = 0; i < 12 && !set.text; i++) { // two datums on one spot: the later one stands further out
           const hit = group.find((o) => o !== e && o.path && !o.set.hidden && Math.abs(o.at[0] - e.at[0]) < 2.4 * h && Math.abs(o.at[1] - e.at[1]) < 2.4 * h && group.indexOf(o) < group.indexOf(e));
           if (!hit) break;
           e.at = [e.at[0] + e.way[0] * 2.6 * h, e.at[1] + e.way[1] * 2.6 * h];
         }
+        if (!set.hidden) { const [x, y] = to2d(frame, to3d(e.frame, e.depth, e.at)); taken.push({ n: frame.n, boxes: [[x - row.w / 2, y - row.h / 2, x + row.w / 2, y + row.h / 2]] }); }
         continue;
       }
       const targets = e.d.kind === 'distance' ? [link.faces[0], ...link.faces2.slice(0, 1)] : [link.faces[0]];
@@ -448,20 +645,32 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
       if (set.text) e.at = set.text;
       else sides[e.tips[0][0] >= mid[0] - 1e-6 ? 1 : -1].push(e);
     }
+    const dimensions = group.filter((e) => e.dim).map((e) => [e.dim.type === 'angle' ? Infinity : Math.abs(dot(e.dim.dir, e.dim.ends[1].p.map((x, i) => x - e.dim.ends[0].p[i]))), e]).sort((a, b) => a[0] - b[0]).map(([, e]) => e);
+    for (const e of dimensions) { // the shorter ones nearest the part, so that lines do not cross
+      if (e.dim.type === 'angle') placeAngle(e, geom, h, e.set.hidden ? [] : taken);
+      else placeLinear(e, geom, h, e.set.hidden ? [] : taken, (S) => (Math.abs(S[0]) > 0.7 ? sides[S[0] > 0 ? 1 : -1].length : 0));
+    }
+    const beyond = { 1: u1 + 4 * h, '-1': u0 - 4 * h }; // the other callouts stand outside the dimensions
+    for (const e of dimensions) {
+      if (e.set.hidden || Math.abs(dot(e.frame.n, frame.n)) < 0.999) continue;
+      const x = e.auto[0];
+      if (x > u1) beyond[1] = Math.max(beyond[1], x + e.row.w / 2 + 2 * h);
+      if (x < u0) beyond[-1] = Math.min(beyond[-1], x - e.row.w / 2 - 2 * h);
+    }
     for (const s of [1, -1]) {
       const col = sides[s].sort((a, b) => b.tips[0][1] - a.tips[0][1]);
       const tall = (e) => (e.blockH || e.row.h) + (e.d.kind === 'datum' ? 3 : 1.2) * h; // room for a neighbour's leader under a lone datum
       const total = col.reduce((t, e) => t + tall(e), 0);
       let y = Math.max(Math.min(v1 + 3 * h, (col[0]?.tips[0][1] ?? 0) + 3 * h), mid[1] + total / 2);
       for (const e of col) {
-        e.at = [s > 0 ? u1 + 4 * h + e.row.w / 2 : u0 - 4 * h - (e.blockW || e.row.w) + e.row.w / 2, y - e.row.h / 2];
+        e.at = [s > 0 ? beyond[1] + e.row.w / 2 : beyond[-1] - (e.blockW || e.row.w) + e.row.w / 2, y - e.row.h / 2];
         y -= tall(e);
       }
     }
     for (const e of group) {
       if (e.head) continue;
       const { row, at } = e;
-      const g = e.D ? distanceLines(row, at, ...e.pts.map((p) => to2d(frame, p)), e.D, h)
+      const g = e.ang ? angleLines(e, h) : e.dim ? linearLines(e, h)
         : e.path ? datumLines(e) : withLeaders(row, at, e.tips, h, e.d.kind === 'datum', e.below, e.ways);
       for (const x of [Object.assign(e, { g }), ...(e.below || [])]) out.push(entry(x, e));
     }
@@ -474,7 +683,7 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
     return { key: e.key, head: head.key, headAt: head.at, name: e.d.name, kind: e.d.kind, stepType: e.d.stepType || 'datum', view: view.id, frame, depth: head.depth,
       lines: g.lines, tris: g.tris, text: { count: row.lines.length, at }, // the first `count` lines are the lettering, centred on `at`
       box: [at[0] - row.w / 2 - m, at[1] - row.h / 2 - m, at[0] + row.w / 2 + m, at[1] + row.h / 2 + m],
-      hidden: Boolean(e.set.hidden), leaders: head.pts };
+      hidden: Boolean(e.set.hidden), leaders: head.pts, ...(e.dim ? { dim: e.dim.type, grab: 0.6 * h } : {}) };
   }
 }
 

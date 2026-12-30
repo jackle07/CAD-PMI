@@ -1458,7 +1458,8 @@ function showUnballooned() {
   clearTimeout(extraTimer);
   extraTimer = setTimeout(() => {
     const list = measureUi.resolved()?.characteristics || [];
-    pmiView.setExtra(Object.fromEntries(list.filter((c) => !c.balloon && c.complete && c.faces.length).map((c) => [c.id, c])))
+    pmiView.setExtra(Object.fromEntries(list.filter((c) => !c.balloon && c.complete && c.faces.length)
+      .map(({ dim, ...c }) => [c.id, c])), Object.fromEntries(list.filter((c) => c.dim).map((c) => [c.balloon ? `b${c.balloon}` : `c${c.id}`, c.dim])))
       ?.catch((e) => toast(e.message, 'err'));
   }, 120);
 }

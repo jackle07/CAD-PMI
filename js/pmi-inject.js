@@ -219,7 +219,7 @@ export function writePmi({ links, extra = {}, datums, faceOf, pds, ctx, next }) 
       if (!to.length || nominal === null) { notes.push(`${who}: a distance needs TO faces and a numeric nominal, skipped`); continue; }
       const [p, q] = [writeAspect(add, pds, faces), writeAspect(add, pds, to)];
       dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${p},#${q})`, [p, q]);
-    } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) notes.push(`${who}: this size type is not exported`);
+    } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) notes.push(`${who}: only its callout is in the file, not the value as data`);
     else {
       const a = writeAspect(add, pds, faces);
       dimension(key, nominal, L.tolerance, `DIMENSIONAL_SIZE(#${a},'${L.dim_type}')`, [a]);
