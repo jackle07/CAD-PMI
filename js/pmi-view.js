@@ -185,7 +185,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     e.stopImmediatePropagation();
     dom.setPointerCapture(e.pointerId);
     controls.enabled = false;
-    drag = { key: hit.c.key, frame: hit.c.frame, depth: hit.c.depth, from: hit.uv, at: hit.c.at, moved: false, start: [e.clientX, e.clientY] };
+    drag = { key: hit.c.key, head: hit.c.head, frame: hit.c.frame, depth: hit.c.depth, from: hit.uv, at: hit.c.headAt, moved: false, start: [e.clientX, e.clientY] };
   }, true);
 
   dom.addEventListener('pointermove', (e) => {
@@ -196,7 +196,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       if (!p) return;
       drag.moved = true;
       picked = drag.key;
-      item(drag.key).text = [drag.at[0] + p.uv[0] - drag.from[0], drag.at[1] + p.uv[1] - drag.from[1]];
+      item(drag.head).text = [drag.at[0] + p.uv[0] - drag.from[0], drag.at[1] + p.uv[1] - drag.from[1]];
       layout();
       draw();
     } else if (!e.buttons && !busy()) dom.style.cursor = mode ? 'crosshair' : calloutAt(e) ? 'move' : '';
@@ -216,8 +216,8 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       const link = picked[0] === 'd' ? state.datums[picked.slice(1)] : state.links[picked.slice(1)];
       if (![...(link.faces || []), ...(link.faces2 || [])].includes(hit.face)) { toast('That face is not linked to this callout. Click one of its faces.', 'err'); return; }
       const points = mode === 'add' ? [...c.leaders] : [];
-      item(picked).leaders = [...points, hit.point];
-      item(picked).text ||= c.at;
+      item(c.head).leaders = [...points, hit.point];
+      item(c.head).text ||= c.headAt;
       mode = null;
       commit();
       return;
@@ -238,7 +238,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   const setMode = (m) => { mode = mode === m ? null : m; renderBar(); };
   $('btn-pmi-place').addEventListener('click', () => setMode('place'));
   $('btn-pmi-add').addEventListener('click', () => setMode('add'));
-  $('btn-pmi-reset').addEventListener('click', () => { delete pmi.items[picked]; mode = null; commit(); });
+  $('btn-pmi-reset').addEventListener('click', () => { delete pmi.items[callouts.find((c) => c.key === picked)?.head]; delete pmi.items[picked]; mode = null; commit(); });
   $('btn-pmi-hide').addEventListener('click', () => { item(picked).hidden = true; picked = null; commit(); });
   $('btn-pmi-unhide').addEventListener('click', () => { Object.values(pmi.items).forEach((i) => delete i.hidden); commit(); });
   $('sel-pmi-view').addEventListener('change', (e) => {

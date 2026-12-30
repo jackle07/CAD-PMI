@@ -1,12 +1,44 @@
 {
  "links": {
+  "1": {
+   "balloon": 1,
+   "callout": "distance",
+   "dim_type": "linear",
+   "nominal": "120",
+   "tolerance": "±0.3",
+   "text_on_drawing": "Overall length 120±0.3",
+   "faces": [
+    1
+   ],
+   "faces2": [
+    6
+   ],
+   "reviewed": true,
+   "verdict": ""
+  },
+  "2": {
+   "balloon": 2,
+   "callout": "distance",
+   "dim_type": "linear",
+   "nominal": "80",
+   "tolerance": "±0.3",
+   "text_on_drawing": "Overall width 80±0.3",
+   "faces": [
+    2
+   ],
+   "faces2": [
+    4
+   ],
+   "reviewed": true,
+   "verdict": ""
+  },
   "3": {
    "balloon": 3,
    "callout": "distance",
    "dim_type": "linear",
    "nominal": "16",
-   "tolerance": "\u00b10.2",
-   "text_on_drawing": "Plate thickness 16\u00b10.2",
+   "tolerance": "±0.2",
+   "text_on_drawing": "Plate thickness 16±0.2",
    "faces": [
     3
    ],
@@ -22,7 +54,7 @@
    "dim_type": "diameter",
    "nominal": "9",
    "tolerance": "+0.2/-0",
-   "text_on_drawing": "4x mounting holes \u00d89 +0.2/-0",
+   "text_on_drawing": "4x mounting holes Ø9 +0.2/-0",
    "faces": [
     7,
     8,
@@ -38,8 +70,8 @@
    "callout": "gdt",
    "dim_type": "diameter",
    "nominal": "",
-   "tolerance": "\u00d80.3 (M)",
-   "text_on_drawing": "Mounting holes position \u00d80.3 (M) A B C",
+   "tolerance": "Ø0.3 (M)",
+   "text_on_drawing": "Mounting holes position Ø0.3 (M) A B C",
    "faces": [
     7,
     8,
@@ -67,9 +99,23 @@
    "dim_type": "diameter",
    "nominal": "30",
    "tolerance": "+0.05/-0",
-   "text_on_drawing": "Counterbore \u00d830 +0.05/-0",
+   "text_on_drawing": "Counterbore Ø30 +0.05/-0",
    "faces": [
     15
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": ""
+  },
+  "7": {
+   "balloon": 7,
+   "callout": "size",
+   "dim_type": "diameter",
+   "nominal": "22",
+   "tolerance": "±0.1",
+   "text_on_drawing": "Through bore Ø22±0.1",
+   "faces": [
+    12
    ],
    "faces2": [],
    "reviewed": true,
@@ -80,8 +126,8 @@
    "callout": "size",
    "dim_type": "diameter",
    "nominal": "50",
-   "tolerance": "\u00b10.3",
-   "text_on_drawing": "Boss \u00d850\u00b10.3",
+   "tolerance": "±0.3",
+   "text_on_drawing": "Boss Ø50±0.3",
    "faces": [
     10
    ],
@@ -115,8 +161,8 @@
    "callout": "gdt",
    "dim_type": "diameter",
    "nominal": "",
-   "tolerance": "\u00d80.05",
-   "text_on_drawing": "Counterbore perpendicularity \u00d80.05 A",
+   "tolerance": "Ø0.05",
+   "text_on_drawing": "Counterbore perpendicularity Ø0.05 A",
    "faces": [
     15
    ],
@@ -130,6 +176,45 @@
     "mod": null,
     "refs": [
      "A"
+    ]
+   }
+  },
+  "11": {
+   "balloon": 11,
+   "callout": "distance",
+   "dim_type": "linear",
+   "nominal": "50",
+   "tolerance": "±0.2",
+   "text_on_drawing": "Overall height 50±0.2",
+   "faces": [
+    13
+   ],
+   "faces2": [
+    5
+   ],
+   "reviewed": true,
+   "verdict": ""
+  },
+  "12": {
+   "balloon": 12,
+   "callout": "gdt",
+   "dim_type": "diameter",
+   "nominal": "",
+   "tolerance": "0.1",
+   "text_on_drawing": "Boss total runout 0.1 B",
+   "faces": [
+    10
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": "",
+   "gdt": {
+    "kind": "total_runout",
+    "value": "0.1",
+    "dia": false,
+    "mod": null,
+    "refs": [
+     "B"
     ]
    }
   }

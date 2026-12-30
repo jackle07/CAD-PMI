@@ -4,13 +4,6 @@ import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCs
 import { PdfDrawing } from './pdf-engine.js';
 
 const SAMPLE = 'sample-bracket';
-const SAMPLE_PROJECT = {
-  links: {
-    4: { balloon: 4, callout: 'size', dim_type: 'diameter', nominal: '9', tolerance: '+0.2/-0', text_on_drawing: '4x mounting holes Ø9 +0.2/-0', faces: [7, 8, 9, 11], faces2: [], reviewed: true, verdict: 'nominal (9.00–9.20) matches 4/4 round faces' },
-    9: { balloon: 9, callout: 'gdt', dim_type: 'diameter', nominal: '', tolerance: '0.1', text_on_drawing: 'Base face flatness 0.1', faces: [5], faces2: [], reviewed: true, verdict: '', gdt: { kind: 'flatness', value: '0.1', dia: false, mod: null, refs: [] } },
-  },
-  datums: { A: { faces: [5] }, B: { faces: [15] } },
-};
 const dataUrl = (f) => new URL(`../data/${f}`, import.meta.url).href;
 const grab = async (f) => {
   const r = await realFetch(dataUrl(f));
@@ -82,7 +75,7 @@ function readSaved(entry) {
     const raw = localStorage.getItem(storeKey(entry.key));
     if (raw) { const p = JSON.parse(raw); return { links: p.links || {}, datums: p.datums || {}, pmi: p.pmi || {} }; }
   } catch { /* unreadable storage: start clean */ }
-  return entry.sample ? { ...structuredClone(SAMPLE_PROJECT), pmi: {} } : { links: {}, datums: {}, pmi: {} };
+  return entry.sample ? { links: structuredClone(entry.links.links), datums: structuredClone(entry.links.datums), pmi: {} } : { links: {}, datums: {}, pmi: {} };
 }
 function save() {
   S.lastExport = null;
@@ -113,6 +106,7 @@ async function loadModel({ path, quality }, tick) {
   const entry = S.steps.get(path) || fail(404, `File not found: ${path}`);
   entry.key ||= entry.sample ? `sample:${entry.name}` : `${entry.name}:${entry.size}`;
   const meshKey = `${entry.key}:${quality}`;
+  if (entry.sample) entry.links ||= await (await grab(`${SAMPLE}.links.json`)).json();
   let mesh = S.meshes.get(meshKey);
   let cached = Boolean(mesh);
   if (!mesh && entry.sample && quality === 'medium') {

@@ -2,6 +2,8 @@
 // The 3D view and the AP242 export both use this output, so the exported callouts match the screen.
 // Everything is laid out in a flat view plane: u runs right, v runs up, n points at the viewer.
 
+import { SYMBOLS, arc, textRun } from './pmi-font.js';
+
 export const STANDARD_VIEWS = [
   { id: 'front', name: 'Front', n: [0, 0, 1], up: [0, 1, 0] },
   { id: 'back', name: 'Back', n: [0, 0, -1], up: [0, 1, 0] },
@@ -18,91 +20,25 @@ export const frameOf = (view) => ({ n: view.n, v: view.up, u: cross(view.up, vie
 export const to2d = (f, p) => [dot(p, f.u), dot(p, f.v)];
 export const to3d = (f, depth, [a, b]) => [0, 1, 2].map((i) => f.u[i] * a + f.v[i] * b + f.n[i] * depth);
 
-// ------------------------------------------------------------------ stroke font (cap height 6 units)
-const arc = (cx, cy, rx, ry, a0, a1, n = 10) => Array.from({ length: n + 1 }, (_, i) => {
-  const t = ((a0 + ((a1 - a0) * i) / n) * Math.PI) / 180;
-  return [cx + rx * Math.cos(t), cy + ry * Math.sin(t)];
-});
-const P = (s) => s.split('|').map((l) => l.trim().split(' ').map((p) => p.split(',').map(Number)));
-const GLYPHS = {
-  0: [4, [[...arc(2, 4, 2, 2, 0, 180), ...arc(2, 2, 2, 2, 180, 360), [4, 4]]]],
-  1: [2.4, P('0,4.6 1.6,6 1.6,0')],
-  2: [4, [[...arc(2, 4.2, 2, 1.8, 165, -35), [0, 0], [4, 0]]]],
-  3: [4, [[...arc(1.9, 4.5, 1.8, 1.5, 155, -90), ...arc(1.9, 1.6, 2.1, 1.6, 90, -155)]]],
-  4: [4, P('3,0 3,6 0,1.8 4,1.8')],
-  5: [4, [[[3.7, 6], [0.5, 6], [0.2, 3.2], ...arc(1.9, 1.95, 2.1, 1.95, 130, -150)]]],
-  6: [4, [[[3.3, 6], [0.9, 3.6], ...arc(2, 1.9, 2, 1.9, 150, 510, 18)]]],
-  7: [4, P('0,6 4,6 1.4,0')],
-  8: [4, [arc(2, 4.55, 1.7, 1.45, 0, 360, 16), arc(2, 1.55, 2, 1.55, 0, 360, 16)]],
-  9: [4, [[[0.7, 0], [3.1, 2.4], ...arc(2, 4.1, 2, 1.9, -30, 330, 18)]]],
-  A: [4, P('0,0 2,6 4,0|0.7,2 3.3,2')],
-  B: [4, [[[0, 0], [0, 6], [2.2, 6], ...arc(2.2, 4.6, 1.5, 1.4, 90, -90), [0, 3.2]], [[2.2, 3.2], ...arc(2.2, 1.6, 1.8, 1.6, 90, -90), [0, 0]]]],
-  C: [4, [arc(2.3, 3, 2.3, 3, 48, 312, 16)]],
-  D: [4, [[[0, 0], [0, 6], [1.4, 6], ...arc(1.4, 3, 2.6, 3, 90, -90), [0, 0]]]],
-  E: [3.6, P('3.6,0 0,0 0,6 3.6,6|0,3.1 2.8,3.1')],
-  F: [3.6, P('0,0 0,6 3.6,6|0,3.1 2.8,3.1')],
-  G: [4, [[...arc(2.2, 3, 2.2, 3, 48, 340, 16), [4.2, 2.8], [2.6, 2.8]]]],
-  H: [4, P('0,0 0,6|4,0 4,6|0,3.1 4,3.1')],
-  L: [3.4, P('0,6 0,0 3.4,0')],
-  M: [4.4, P('0,0 0,6 2.2,2 4.4,6 4.4,0')],
-  P: [3.8, [[[0, 0], [0, 6], [2.1, 6], ...arc(2.1, 4.4, 1.7, 1.6, 90, -90), [0, 2.8]]]],
-  R: [4, [[[0, 0], [0, 6], [2.1, 6], ...arc(2.1, 4.5, 1.7, 1.5, 90, -90), [0, 3]], [[2, 3], [4, 0]]]],
-  T: [4, P('0,6 4,6|2,6 2,0')],
-  X: [3.6, P('0,0 3.6,4.6|0,4.6 3.6,0')],
-  '.': [0.8, P('0.2,0 0.6,0 0.6,0.5 0.2,0.5 0.2,0')],
-  '+': [3.4, P('0,3 3.4,3|1.7,1.3 1.7,4.7')],
-  '-': [3, P('0,3 3,3')],
-  '/': [3, P('0,-0.4 3,6.4')],
-  '±': [3.4, P('0,3.6 3.4,3.6|1.7,1.9 1.7,5.3|0,1 3.4,1')],
-  'Ø': [4.6, [arc(2.3, 3, 2.3, 2.3, 0, 360, 20), [[0.3, 0], [4.3, 6]]]],
-  '°': [1.8, [arc(0.9, 5.1, 0.9, 0.9, 0, 360, 12)]],
-  '?': [3.4, [[...arc(1.7, 4.5, 1.7, 1.5, 170, -60), [1.7, 2.6], [1.7, 1.7]], [[1.7, 0.5], [1.7, 0]]]],
-  ' ': [1.8, []],
-};
-const GAP = 1.3;
-
-// GD&T symbols, centred in a 6 x 6 box
-const SYMBOLS = {
-  position: [arc(3, 3, 1.9, 1.9, 0, 360, 20), ...P('0.2,3 5.8,3|3,0.2 3,5.8')],
-  flatness: P('0,1.2 1.6,4.8 6,4.8 4.4,1.2 0,1.2'),
-  straightness: P('0,3 6,3'),
-  circularity: [arc(3, 3, 2.6, 2.6, 0, 360, 22)],
-  cylindricity: [arc(3, 3, 1.8, 1.8, 0, 360, 20), ...P('-0.1,0.4 2.5,5.6|3.5,0.4 6.1,5.6')],
-  perpendicularity: P('0.2,0.4 5.8,0.4|3,0.4 3,5.6'),
-  parallelism: P('0.4,0.4 3,5.6|3,0.4 5.6,5.6'),
-  angularity: P('5.6,5 0.2,0.6 5.8,0.6'),
-  line_profile: [arc(3, 1.4, 2.8, 3.2, 0, 180, 16)],
-  surface_profile: [[...arc(3, 1.4, 2.8, 3.2, 0, 180, 16), [5.8, 1.4]]],
-  concentricity: [arc(3, 3, 2.7, 2.7, 0, 360, 22), arc(3, 3, 1.4, 1.4, 0, 360, 16)],
-  coaxiality: [arc(3, 3, 2.7, 2.7, 0, 360, 22), arc(3, 3, 1.4, 1.4, 0, 360, 16)],
-  symmetry: P('1.2,4.6 4.8,4.6|0,3 6,3|1.2,1.4 4.8,1.4'),
-  circular_runout: P('1,0.6 5,5.6|3.5,4.9 5,5.6 4.8,3.9'),
-  total_runout: P('0.2,0.6 3.4,0.6|0.2,0.6 3,5.2|1.6,4.5 3,5.2 2.8,3.5|3.4,0.6 6.2,5.2|4.8,4.5 6.2,5.2 6,3.5'),
-};
-
-function textRun(str, h) {
-  const s = h / 6;
-  const lines = [];
-  let x = 0;
-  for (const ch of str) {
-    const [w, strokes] = GLYPHS[ch] || GLYPHS[ch.toUpperCase()] || GLYPHS['?'];
-    for (const l of strokes) lines.push(l.map(([a, b]) => [(x + a) * s, b * s]));
-    x += w + GAP;
-  }
-  return { w: Math.max(0, x - GAP) * s, lines };
-}
 const moved = (lines, dx, dy) => lines.map((l) => l.map(([a, b]) => [a + dx, b + dy]));
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
 
 // A row of framed or plain cells centred on (0, 0): returns { lines, w, h }
 function cells(parts, h, framed) {
   const pad = framed ? 0.55 * h : 0;
-  const H = framed ? 2 * h : h;
+  const H = framed ? 2 * h : parts.some((p) => p.stack) ? 1.7 * h : h;
   const lines = [];
   let x = 0;
   const runs = parts.map((p) => {
     if (p.symbol) return { w: h * 1.05, lines: moved((SYMBOLS[p.symbol] || []).map((l) => l.map(([a, b]) => [(a * h * 1.05) / 6, (b * h * 1.05) / 6])), 0, -0.025 * h) };
     const run = textRun(p.text, h);
+    if (p.stack) {
+      const small = p.stack.map((t) => textRun(t, h * 0.72));
+      const w = Math.max(small[0].w, small[1].w);
+      const x0 = run.w + 0.35 * h;
+      run.lines.push(...moved(small[0].lines, x0 + w - small[0].w, h * 0.62), ...moved(small[1].lines, x0 + w - small[1].w, -h * 0.34));
+      run.w = x0 + w;
+    }
     if (p.mod) {
       const m = textRun(p.mod, h * 0.62);
       const cx = run.w + 0.95 * h;
@@ -148,12 +84,15 @@ export function describe(key, link, faces) {
   }
   const clean = (s) => String(s ?? '').replace(/,/g, '.').trim();
   const tol = clean(link.tolerance);
-  const body = `${clean(link.nominal) || '?'}${/^±/.test(tol) ? tol : tol && ` ${tol}`}`;
-  if (link.callout === 'distance') return { kind: 'distance', name: `Balloon ${n} distance`, stepType: 'linear dimension', parts: [{ text: body }] };
+  const limits = /^([+-]?\d*\.?\d+)\s*\/\s*([+-]?\d*\.?\d+)$/.exec(tol);
+  const limit = (t) => (Number(t) === 0 ? '0' : /^[+-]/.test(t) ? t : `+${t}`);
+  const stack = limits ? [limit(limits[1]), limit(limits[2])] : null; // upper over lower, as ASME Y14.5 writes them
+  const body = `${clean(link.nominal) || '?'}${/^±/.test(tol) || stack ? (stack ? '' : tol) : tol && ` ${tol}`}`;
+  if (link.callout === 'distance') return { kind: 'distance', name: `Balloon ${n} distance`, stepType: 'linear dimension', parts: [{ text: body, stack }] };
   const count = axisCount(link.faces, faces);
   const pre = { diameter: 'Ø', radius: 'R' }[link.dim_type] || '';
   return { kind: 'size', name: `Balloon ${n} ${link.dim_type || 'size'}`, stepType: link.dim_type === 'radius' ? 'radial dimension' : link.dim_type === 'diameter' ? 'diameter dimension' : 'linear dimension',
-    parts: [{ text: `${count > 1 ? `${count}X ` : ''}${pre}${body}${link.dim_type === 'angle' ? '°' : ''}` }] };
+    parts: [{ text: `${count > 1 ? `${count}X ` : ''}${pre}${body}${link.dim_type === 'angle' ? '°' : ''}`, stack }] };
 }
 
 // geom: { verts(id) -> [[x,y,z]...], tris(id) -> [[p,q,r]...], normal(id) -> unit vector or null, min, max }
@@ -214,9 +153,19 @@ function arrow(tip, from, h) {
   return { tri: [tip, [b[0] - y * h * 0.2, b[1] + x * h * 0.2], [b[0] + y * h * 0.2, b[1] - x * h * 0.2]], base: b };
 }
 
-function withLeaders(row, at, tips, h, datum) {
+function withLeaders(row, at, tips, h, datum, below = []) {
   const lines = moved(row.lines, ...at);
   const tris = [];
+  for (const m of below) { // stacked under this callout, sharing its leader
+    const c = [at[0] - row.w / 2 + m.dx, at[1] - m.dy];
+    m.at = c;
+    m.g = { lines: moved(m.row.lines, ...c), tris: [] };
+    if (m.stem) { // datum symbol hangs from the callout above by its triangle
+      const [y1, y2] = [c[1] + m.row.h / 2 + m.stem, c[1] + m.row.h / 2];
+      m.g.tris.push([[c[0] - 0.5 * h, y1], [c[0] + 0.5 * h, y1], [c[0], y1 - 0.85 * h]]);
+      m.g.lines.push([[c[0], y1 - 0.85 * h], [c[0], y2]]);
+    }
+  }
   for (const tip of tips) {
     const side = tip[0] >= at[0] ? 1 : -1;
     const start = [at[0] + side * (row.w / 2 + (datum ? 0 : 0.3 * h)), at[1]];
@@ -269,7 +218,8 @@ export function allViews(pmi) {
   return [...STANDARD_VIEWS, ...(pmi.views || [])];
 }
 
-// Returns one entry per callout: { key, name, kind, stepType, view, frame, depth, lines, tris, box, at, leaders }.
+// Returns one entry per callout: { key, head, headAt, name, kind, stepType, view, frame, depth, lines, tris, box, leaders }.
+// head is the callout that leads its block (often itself): it carries the leader lines and the position.
 export function buildCallouts({ links, datums, faces, geom, pmi }) {
   const h = pmiHeight(geom, pmi);
   const views = allViews(pmi);
@@ -296,7 +246,25 @@ export function buildCallouts({ links, datums, faces, geom, pmi }) {
     const mid = [(u0 + u1) / 2, (v0 + v1) / 2];
     const sides = { 1: [], '-1': [] };
     let [left, below] = [0, 0];
+    // Callouts on the same faces form one block: size, then feature control frames, then the datum symbol.
+    const blocks = new Map();
+    const rank = { size: 0, gdt: 1, datum: 2 };
+    for (const e of [...group].sort((a, b) => (rank[a.d.kind] ?? 9) - (rank[b.d.kind] ?? 9))) {
+      if (e.d.kind === 'distance' || e.set.hidden) continue;
+      const id = [...e.link.faces].sort((a, b) => a - b).join();
+      const head = blocks.get(id);
+      if (!head) { blocks.set(id, e); e.below = []; e.blockH = e.row.h; e.blockW = e.row.w; continue; }
+      e.head = head;
+      e.stem = e.d.kind === 'datum' ? 1.9 * h : 0;
+      const gap = e.stem || 0.35 * h;
+      e.dy = head.blockH - head.row.h / 2 + gap + e.row.h / 2;
+      e.dx = e.stem ? 2.2 * h : e.row.w / 2;
+      head.blockH += gap + e.row.h;
+      head.blockW = Math.max(head.blockW, e.dx + e.row.w / 2);
+      head.below.push(e);
+    }
     for (const e of group) {
+      if (e.head) continue;
       const { link, set, row } = e;
       const D3 = e.d.kind === 'distance' && link.faces2.length ? geom.normal(link.faces[0]) : null;
       const D = D3 && to2d(frame, D3);
@@ -326,24 +294,31 @@ export function buildCallouts({ links, datums, faces, geom, pmi }) {
     }
     for (const s of [1, -1]) {
       const col = sides[s].sort((a, b) => b.tips[0][1] - a.tips[0][1]);
-      const total = col.reduce((t, e) => t + e.row.h + h, 0);
+      const tall = (e) => (e.blockH || e.row.h) + (e.d.kind === 'datum' ? 3 : 1.2) * h; // room for a neighbour's leader under a lone datum
+      const total = col.reduce((t, e) => t + tall(e), 0);
       let y = Math.max(Math.min(v1 + 3 * h, (col[0]?.tips[0][1] ?? 0) + 3 * h), mid[1] + total / 2);
       for (const e of col) {
-        e.at = [s > 0 ? u1 + 4 * h + e.row.w / 2 : u0 - 4 * h - e.row.w / 2, y - e.row.h / 2];
-        y -= e.row.h + h;
+        e.at = [s > 0 ? u1 + 4 * h + e.row.w / 2 : u0 - 4 * h - (e.blockW || e.row.w) + e.row.w / 2, y - e.row.h / 2];
+        y -= tall(e);
       }
     }
     for (const e of group) {
+      if (e.head) continue;
       const { row, at } = e;
       const g = e.D ? distanceLines(row, at, ...e.pts.map((p) => to2d(frame, p)), e.D, h)
-        : withLeaders(row, at, e.tips, h, e.d.kind === 'datum');
-      const m = 0.35 * h;
-      out.push({ key: e.key, name: e.d.name, kind: e.d.kind, stepType: e.d.stepType || 'datum', view: view.id, frame, depth: e.depth,
-        lines: g.lines, tris: g.tris, at, box: [at[0] - row.w / 2 - m, at[1] - row.h / 2 - m, at[0] + row.w / 2 + m, at[1] + row.h / 2 + m],
-        hidden: Boolean(e.set.hidden), leaders: e.pts });
+        : withLeaders(row, at, e.tips, h, e.d.kind === 'datum', e.below);
+      for (const x of [Object.assign(e, { g }), ...(e.below || [])]) out.push(entry(x, e));
     }
   }
   return out;
+
+  function entry(e, head) {
+    const { row, at, g, view, frame } = e;
+    const m = 0.35 * h;
+    return { key: e.key, head: head.key, headAt: head.at, name: e.d.name, kind: e.d.kind, stepType: e.d.stepType || 'datum', view: view.id, frame, depth: head.depth,
+      lines: g.lines, tris: g.tris, box: [at[0] - row.w / 2 - m, at[1] - row.h / 2 - m, at[0] + row.w / 2 + m, at[1] + row.h / 2 + m],
+      hidden: Boolean(e.set.hidden), leaders: head.pts };
+  }
 }
 
 // Saved views to show and export: standard views that hold callouts, then the user's own.
