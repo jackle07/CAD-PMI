@@ -92,8 +92,8 @@ export function createSystems(ctx) {
   }
 
   // ---------------------------------------------------------------- on the model
-  function redraw() {
-    ctx.clear(layer); const p = P(); if (!p) return; const s = cur() || (p.system ? systemById(p, p.system) : null); const { frame } = s ? frameOf(s) : {}; if (!frame) return; 
+  function redraw(shown = true) { // while a system is edited it is always shown
+    ctx.clear(layer); const p = P(); if (!p || (!shown && !cur())) return; const s = cur() || (p.system ? systemById(p, p.system) : null); const { frame } = s ? frameOf(s) : {}; if (!frame) return; 
     // Small arrows that keep their size on the screen at any zoom, with the letter right at the tip.
     const root = new THREE.Group(); root.position.set(...frame.o); layer.add(root);
     const fit = (renderer, sc, cam) => { const h = renderer.domElement.clientHeight || 1; const px = cam.isPerspectiveCamera ? (2 * Math.abs(root.position.clone().applyMatrix4(cam.matrixWorldInverse).z) * Math.tan((cam.fov * Math.PI) / 360)) / cam.zoom / h : (cam.top - cam.bottom) / cam.zoom / h; const k = px * AXIS_PX; if (Math.abs(root.scale.x - k) > k * 1e-4) { root.scale.setScalar(k); root.updateMatrixWorld(true); } };
