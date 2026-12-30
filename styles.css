@@ -406,3 +406,9 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .export-choice input { margin-top: 3px; }
 #modal-links label.field { display: block; margin-bottom: 14px; } #modal-links label.field .muted-xs { display: block; margin-bottom: 4px; }
 .links-report { border: 1px solid var(--amber); border-radius: 6px; padding: 8px 10px; margin-bottom: 14px; font-size: 13px; line-height: 1.5; max-height: 200px; overflow: auto; }
+.ctx-menu { position: fixed; z-index: 400; min-width: 210px; max-width: 340px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 5px; background: var(--panel-2, #1c222c); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 12px 34px rgba(0,0,0,.55); outline: 0; }
+.ctx-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.ctx-item:focus, .ctx-item.open { background: var(--accent); color: #fff; outline: 0; } .ctx-item.danger { color: #f87171; } .ctx-item.danger:focus { background: var(--red); color: #fff; }
+.ctx-icon { width: 15px; text-align: center; flex: none; } .ctx-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ctx-key { opacity: .65; font-size: 11px; }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--border); } .ctx-head { padding: 4px 8px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-feature.multi { border-color: #facc15; background: rgba(250,204,21,.07); } .mp-off { opacity: .5; }

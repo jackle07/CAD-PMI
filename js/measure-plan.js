@@ -3,6 +3,7 @@
 // Coordinates are the CAD model's. "dir" always points from the stylus tip back to the probe head.
 import { parseToleranceStrict, toFloat } from './project-core.js';
 import { CHARS, OPS, charName, checkCharacteristic, distanceBetween, featureById, importLinks, tryGeometry } from './project-model.js';
+import { dirToFrame, inFrame, systemById, systemFeatures, systemFrame, systemOf, toFrame, usesSystem } from './project-model.js';
 import { sphereCentre } from './recognize.js';
 
 export const DEFAULTS = {
@@ -566,6 +567,15 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   project.features.filter((f) => f.op).forEach((f) => entity(f.id));
   if (built.length) note('warning', null, `${built.length} constructed feature(s) are written as DMIS CONST lines. Check them first after the import, because CMM software differs most there`);
   built.filter((f) => ['axis', 'center', 'tangent'].includes(f.op)).forEach((f) => note('warning', f.name, `"${OPS[f.op].label}" has no single standard form in DMIS, so your CMM software may ask you to make this one again`));
+  const systems = []; // what the program has to set up, the base one first
+  const useSystem = (sys, who) => {
+    const old = systems.find((x) => x.id === sys.id); if (old) return old.fail ? null : old;
+    const out = { id: sys.id, name: sys.name, sys, base: sys.id === project.system }; systems.push(out);
+    try { out.frame = systemFrame(project, sys); out.features = systemFeatures(sys).map(entity); if (out.features.some((f) => !f)) throw new Error('one of its features is not measured'); if (out.features.some((f) => f.kind === 'points')) throw new Error('a curve or free-form surface cannot carry it'); } catch (e) { out.fail = e.message; note('error', who || `Coordinate system ${sys.name}`, `the coordinate system ${sys.name} is not in the program: ${e.message}`); return null; }
+    if (!sys.planar?.featureId) note('warning', `Coordinate system ${sys.name}`, 'it has no feature for the second direction, so the part must be turned the right way by your first alignment'); return out;
+  };
+  const baseSys = systemById(project, project.system); const base = baseSys ? useSystem(baseSys) : null;
+  if (baseSys && !base) throw new Error(`The coordinate system ${baseSys.name} cannot be used: ${systems[0].fail}`);
   const chars = []; const calcs = []; const x4 = (v) => num(v, 4);
   const datumOf = new Map(Object.entries(project.datums).map(([l, d]) => [l, entity(d.featureId)]));
   for (const c of project.characteristics) {
@@ -575,7 +585,8 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     if (c.kind === 'formula') { calcs.push(c); note('warning', who, `is a calculated value (${c.expr}). DMIS cannot carry it, so type the formula in the CMM software. It is in the CSV file`); continue; }
     const [from, to] = [c.features, CHARS[c.kind].two ? c.features2 : []].map((l) => l.map(entity));
     if ([...from, ...to].some((f) => !f)) { note('error', who, 'left out because one of its features is not measured'); continue; }
-    const push = (fs, body, extra = {}) => chars.push({ id: chars.length, src: c, who, balloon: c.balloon, code: CHARS[c.kind].code, kind: c.kind, features: fs, body, ...extra });
+    const mySys = usesSystem(c) ? systemOf(project, c) : null; const own = mySys ? useSystem(mySys, who) : null; if (mySys && !own) continue; if (usesSystem(c) && !mySys && base) { note('error', who, `left out because it is in the CAD system while the program runs in ${base.name}. Make a coordinate system for it`); continue; }
+    const fr = own?.frame || null; const push = (fs, body, extra = {}) => chars.push({ system: own && !own.base ? own : null, id: chars.length, src: c, who, balloon: c.balloon, code: CHARS[c.kind].code, kind: c.kind, features: fs, body, ...extra });
     if (CHARS[c.kind].gdt) { gdtChars(c, who, from, push); continue; }
     const nom = toFloat(c.nominal); const tol = parseToleranceStrict(c.tolerance); const lim = { nominal: nom, lower: -tol[0], upper: tol[1] };
     const shifted = (cad) => `${x4(nom - cad - tol[0])},${x4(nom - cad + tol[1])}`; // limits around the feature nominal
@@ -587,12 +598,12 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
       } else if (c.kind === 'width') push([f], `TOL/WIDTH,SHORT,${shifted(g.width)}`, lim);
       else if (c.kind === 'length') { if (f.kind === 'slot') push([f], `TOL/WIDTH,LONG,${shifted(g.length)}`, lim); else note('error', who, 'left out because DMIS has no plain line length. Use the distance between its end points'); }
       else if (c.kind === 'coneangle') push([f], `TOL/ANGL,${shifted(g.angle)}`, lim);
-      else if (['x', 'y', 'z'].includes(c.kind)) push([f], `TOL/CORTOL,${c.kind.toUpperCase()}AXIS,${shifted((f.center || g.p)['xyz'.indexOf(c.kind)])}`, lim);
+      else if (['x', 'y', 'z'].includes(c.kind)) push([f], `TOL/CORTOL,${c.kind.toUpperCase()}AXIS,${shifted(toFrame(fr, f.center || g.p)['xyz'.indexOf(c.kind)])}`, lim);
       else {
         const q = to[0];
         if (c.kind === 'angle') { push([f, q], `TOL/ANGLB,${x4(nom)},${x4(-tol[0])},${x4(tol[1])}`, lim); continue; }
-        const d = distanceBetween(g, q.geometry, c.axis);
-        if (!d.axis && !d.straight) { note('error', who, 'left out because this distance is neither along a model axis nor point to point. Construct a projected point first'); continue; }
+        const d = distanceBetween(inFrame(fr, g), inFrame(fr, q.geometry), c.axis);
+        if (!d.axis && !d.straight) { note('error', who, 'left out because this distance is neither along an axis of the coordinate system nor point to point. Construct a projected point first'); continue; }
         push([f, q], `TOL/DISTB,NOMINL,${x4(nom)},${x4(-tol[0])},${x4(tol[1])},${d.axis ? `${d.axis}AXIS` : 'PT2PT'}`, lim);
       }
     }
@@ -667,11 +678,12 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   };
   const measured = features.filter(done);
   const starts = (f) => add(f.hits[0].p, f.hits[0].n, r + f.appr);
+  const markFirst = (f) => { if (f.op) f.from.forEach(markFirst); else f.first = true; }; base?.features.forEach(markFirst); // the alignment is set as soon as these are measured
   const order = []; const pending = new Set(measured); let at = null;
   while (pending.size) {
     const rank = (f) => {
       const last = order[order.length - 1];
-      return (f.datums.length ? 0 : 1e9) + (last && dot(last.dir, f.dir) > 0.9999 ? 0 : 1e6) + (at ? dist(at, exitOf(starts(f), f.dir)) : dot(f.dir, up) > 0.99 ? 0 : 1);
+      return (f.first ? -1e10 : 0) + (f.datums.length ? 0 : 1e9) + (last && dot(last.dir, f.dir) > 0.9999 ? 0 : 1e6) + (at ? dist(at, exitOf(starts(f), f.dir)) : dot(f.dir, up) > 0.99 ? 0 : 1);
     };
     const next = [...pending].reduce((a, b) => (rank(b) < rank(a) ? b : a));
     pending.delete(next); order.push(next); at = exitOf(starts(next), next.dir);
@@ -702,7 +714,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
 
   let length = 0; let prev = null; const path = [];
   for (const s of steps) if (s.t === 'goto') { path.push(s.p); if (prev) length += dist(prev, s.p); prev = s.p; }
-  return { options: o, features: order, built, chars, calcs, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, feature })),
+  return { options: o, base, systems: systems.filter((x) => !x.fail), features: order, built, chars, calcs, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, feature })),
     sensors, steps, path, notes, stats: { features: order.length, constructed: built.length, chars: chars.length, points: order.reduce((n, f) => n + f.hits.length, 0), length } };
 }
 const collinear = (hits) => { // true when the points cannot define a plane
@@ -732,8 +744,8 @@ export function assignNames(plan) {
 
 // ---------------------------------------------------------------- DMIS
 function num(v, digits) { const s = v.toFixed(digits); return Number(s) === 0 ? (0).toFixed(digits) : s; }
-const xyz = (p) => p.map((v) => num(v, 4)).join(',');
-const ijk = (p) => p.map((v) => num(v, 6)).join(',');
+const rawXyz = (p) => p.map((v) => num(v, 4)).join(',');
+const rawIjk = (p) => p.map((v) => num(v, 6)).join(',');
 const quote = (s) => `'${String(s).replace(/[^\x20-\x7e]/g, '_').replace(/'/g, ' ').slice(0, 60)}'`;
 function wrap(line) { // long statements continue on the next line after a $
   if (line.length <= 78 || line.startsWith('$$')) return [line];
@@ -741,19 +753,25 @@ function wrap(line) { // long statements continue on the next line after a $
   return [`${line.slice(0, cut)}$`, ...wrap(`  ${line.slice(cut)}`)];
 }
 
+const axisBefore = (sys, frame, letter) => { // an axis as it was before the extra turn
+  const t = (-sys.turn * Math.PI) / 180; const k = 'XYZ'.indexOf(sys.spatial.axis[1]); const ax = [frame.x, frame.y, frame.z]; const [i, j] = [(k + 1) % 3, (k + 2) % 3]; const q = 'XYZ'.indexOf(letter);
+  return q === i ? add(ax[i].map((v) => v * Math.cos(t)), ax[j], Math.sin(t)) : add(ax[j].map((v) => v * Math.cos(t)), ax[i], -Math.sin(t));
+};
 export function toDmis(plan, names, partName) {
+  const fr = plan.base?.frame || null; const xyz = (p) => rawXyz(toFrame(fr, p)); const ijk = (d) => rawIjk(dirToFrame(fr, d));
   const o = plan.options; const out = []; const w = (s) => out.push(...wrap(s));
   const F = (f, i) => (f.kind === 'points' ? `${names.features.get(f)}_P${i + 1}` : names.features.get(f));
   w(`DMISMN/${quote(partName)},04.0`);
   w('$$ Made by CAD PMI Studio. NOT PROVEN ON A MACHINE.');
-  w('$$ Coordinates are the CAD model system, in mm.');
+  const sysName = new Map(); { const used = new Set(); for (const x of plan.systems) { const b = cleanName(x.name).slice(0, 12) || 'SYS'; let n = b; let i = 1; while (used.has(n)) n = `${b.slice(0, 9)}_${++i}`; used.add(n); sysName.set(x, n); } }
+  w(plan.base ? `$$ Coordinates are the system ${sysName.get(plan.base)}, in mm.` : '$$ Coordinates are the CAD model system, in mm.');
   w('$$ Set the part alignment to match it first.');
   w('$$ Moves were checked against the part model only, with this stylus:');
   w(`$$ tip D${o.tipDia}, shaft D${o.shaftDia}, length ${o.stylusLength} mm.`);
   w('$$ Fixtures, clamps, table, probe head and machine are NOT checked.');
   w('$$ Replace the stylus definitions below with your qualified styli.');
   w('UNITS/MM,ANGDEC');
-  w("TEXT/MAN,'Align the part to the CAD system before continuing'");
+  w(`TEXT/MAN,'Align the part to ${plan.base ? sysName.get(plan.base) : 'the CAD system'} before continuing'`);
   w('MODE/PROG,MAN');
   w('PRCOMP/ON');
   for (const s of plan.sensors) w(`S(${s.name})=SNSDEF/PROBE,FIXED,CART,${xyz(s.dir.map((v) => -v * o.stylusLength))},${ijk(s.dir)},${num(o.tipDia, 4)}`);
@@ -772,6 +790,23 @@ export function toDmis(plan, names, partName) {
   w('$$ --- Characteristics');
   for (const c of plan.chars) w(`T(${names.chars.get(c)})=${c.body}`);
   w('$$ --- Measuring path');
+  // coordinate systems, with DATDEF for a first feature that is not a datum yet
+  const letters = new Set(plan.datums.map((d) => d.letter)); const spare = [...'ZYXWVUTSRQPNMLKJHGFEDCBA'].filter((l) => !letters.has(l)); const labels = new Map(plan.datums.map((d) => [d.feature, d.letter]));
+  const writeSystem = (x) => {
+    const D = `D(${sysName.get(x)})`; const { sys, frame } = x; const f = (id) => [...plan.features, ...plan.built].find((q) => q.id === id);
+    const way = (q, axis) => `${dot(q.axis, frame['xyz'['XYZ'.indexOf(axis[1])]]) < 0 ? '-' : ''}${axis[1]}DIR`; const a = f(sys.spatial.featureId); const s1 = sys.spatial.axis[1];
+    w(`$$ --- Coordinate system ${sysName.get(x)}`);
+    if (!labels.has(a)) { const l = spare.shift(); labels.set(a, l); w(`DATDEF/FA(${F(a)}),DAT(${l})`); }
+    w(`${D}=DATSET/DAT(${labels.get(a)}),${way(a, sys.spatial.axis)}`);
+    const b = sys.planar?.featureId && f(sys.planar.featureId); const flat = sys.turn ? null : b;
+    if (b) w(`${D}=ROTATE/${s1}AXIS,FA(${F(b)}),${flat ? way(b, sys.planar.axis) : `${dot(b.axis, axisBefore(sys, frame, sys.planar.axis[1])) < 0 ? '-' : ''}${sys.planar.axis[1]}DIR`}`);
+    if (sys.turn) w(`${D}=ROTATE/${s1}AXIS,${num(sys.turn, 4)}`);
+    const zero = ['x', 'y', 'z'].filter((k) => sys.origin[k]).map((k) => `${k.toUpperCase()}ORIG,FA(${F(f(sys.origin[k]))})`); if (zero.length) w(`${D}=TRANS/${zero.join(',')}`);
+    const shift = ['X', 'Y', 'Z'].map((k, i) => [k, Number(sys.shift?.[i]) || 0]).filter(([, v]) => v).map(([k, v]) => `${k}ORIG,${num(v, 4)}`); if (shift.length) w(`${D}=TRANS/${shift.join(',')}`);
+    w(`SAVE/${D}`);
+  };
+  const isDone = new Set(); const madeOf = (f) => (f.op ? f.from.every(madeOf) : isDone.has(f)); let baseDone = !plan.base; const written = new Set();
+  const writeBuilt = (f) => { if (written.has(f)) return; f.from.filter((x) => x.op).forEach(writeBuilt); written.add(f); construction(f); };
   let appr = null; let index = 0;
   for (const s of plan.steps) {
     if (s.t === 'sensor') w(`SNSLCT/S(${s.s.name})`);
@@ -788,21 +823,25 @@ export function toDmis(plan, names, partName) {
     } else if (s.t === 'end') {
       if (s.f.kind !== 'points') w('ENDMES');
       plan.datums.filter((d) => d.feature === s.f && s.f.kind !== 'points').forEach((d) => w(`DATDEF/FA(${F(s.f)}),DAT(${d.letter})`));
+      isDone.add(s.f); if (!baseDone && plan.base.features.every(madeOf)) { plan.base.features.filter((f) => f.op).forEach(writeBuilt); writeSystem(plan.base); baseDone = true; }
     }
   }
-  if (plan.built.length) w('$$ --- Constructed features');
-  for (const f of plan.built) {
+  function construction(f) {
     const a = f.from.map((x) => `FA(${F(x)})`); const type = { point: 'POINT', line: 'LINE', plane: 'PLANE', circle: 'CIRCLE', sphere: 'SPHERE', cylinder: 'CYLNDR', cone: 'CONE', ellipse: 'ELLIPS' }[f.kind];
     const lineAt = f.from[0] && ['line', 'cylinder', 'cone'].includes(f.from[0].kind) ? 0 : 1; const planeAt = f.from[0]?.kind === 'plane' ? 0 : 1;
-    const how = { intersect: `INTOF,${a.join(',')}`, symmetry: `${{ plane: 'MIDPL', line: 'MIDLI', point: 'MIDPT' }[f.kind]},${a.join(',')}`, project: `PROJCT,${a.join(',')}`,
+    const how = { intersect: `INTOF,${a.join(',')}`, symmetry: `${{ plane: 'MIDPL', line: 'MIDLI', point: 'MIDPT' }[f.kind]},${a.join(',')}`, project: `${{ point: 'PROJPT', line: 'PROJLI' }[f.kind] || 'PROJCT'},${a.join(',')}`,
       fitline: `BF,${a.join(',')}`, fitcircle: `BF,${a.join(',')}`, fitplane: `BF,${a.join(',')}`, fitsphere: `BF,${a.join(',')}`, fitcylinder: `BF,${a.join(',')}`, fitcone: `BF,${a.join(',')}`,
       dropline: `PERPTO,${a[lineAt]},THRU,${a[1 - lineAt]}`, square: `PERPTO,${a[planeAt]},THRU,${a[1 - planeAt]}`, tangent: `TANTO,${a.join(',')}`, conedistance: `CONE,DIST,${num(Number(f.params?.distance ?? 0), 4)},${a[0]}`, parallel: `PARTO,${a[0]},THRU,${a[1]}`, perpendicular: `PERPTO,${a[0]},THRU,${a[1]}`,
       axis: `PROJLI,${a[0]}`, center: `MOVEPT,${a[0]},0,0,0`, coneat: `CONE,DIAM,${num(f.params?.diameter ?? 0, 4)},${a[0]}`, apex: `VERTEX,${a[0]}` }[f.op];
     if (!f.from.length) w(`$$ ${F(f)} is theoretical, from the FEAT line above`); else w(`CONST/${type},F(${F(f)}),${how}`);
     plan.datums.filter((d) => d.feature === f).forEach((d) => w(`DATDEF/FA(${F(f)}),DAT(${d.letter})`));
   }
+  if (plan.built.some((f) => !written.has(f))) w('$$ --- Constructed features');
+  plan.built.forEach(writeBuilt); plan.systems.filter((x) => !x.base).forEach(writeSystem);
   w('$$ --- Results');
-  for (const c of plan.chars) {
+  let now = plan.base; if (plan.base && plan.systems.length > 1) w(`RECALL/D(${sysName.get(plan.base)})`);
+  for (const c of [...plan.chars].sort((a, b) => plan.systems.indexOf(a.system) - plan.systems.indexOf(b.system))) {
+    if (c.system && c.system !== now) { now = c.system; w(`RECALL/D(${sysName.get(now)})`); }
     const t = `TA(${names.chars.get(c)})`;
     if (c.features[0].kind === 'points') c.features[0].hits.forEach((h, i) => w(`OUTPUT/FA(${F(c.features[0], i)}),${t}`));
     else w(`OUTPUT/${c.features.map((f) => `FA(${F(f)})`).join(',')},${t}`);
@@ -818,7 +857,7 @@ const cell = (v) => {
 };
 export function toCsv(plan, names) {
   const rows = [['characteristic', 'balloon', 'type', 'feature', 'second_feature', 'nominal', 'lower_tol', 'upper_tol', 'datums', 'modifier', 'x', 'y', 'z', 'i', 'j', 'k', 'diameter', 'points', 'text_on_drawing']];
-  const place = (f) => [...f.center.map((v) => num(v, 4)), ...(f.axis || f.hits[0]?.n || [0, 0, 0]).map((v) => num(v, 6)), f.dia ? num(f.dia, 4) : '', f.op ? 'constructed' : f.hits.length];
+  const place = (f) => [...toFrame(plan.base?.frame, f.center).map((v) => num(v, 4)), ...dirToFrame(plan.base?.frame, f.axis || f.hits[0]?.n || [0, 0, 0]).map((v) => num(v, 6)), f.dia ? num(f.dia, 4) : '', f.op ? 'constructed' : f.hits.length];
   for (const c of plan.chars) {
     const f = c.features[0];
     rows.push([names.chars.get(c), c.balloon, c.code, names.features.get(f), names.features.get(c.features[1]), c.nominal, c.lower, c.upper, (c.refs || []).join(' '), c.mod, ...place(f), c.src.text]);
