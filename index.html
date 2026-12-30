@@ -385,6 +385,21 @@
     </div>
   </div>
 
+  <!-- Export -->
+  <div id="modal-export" class="modal-backdrop hidden" role="dialog" aria-labelledby="export-title">
+    <form id="form-export" class="modal modal-small">
+      <div class="modal-header"><h3 id="export-title">Export STEP AP242</h3></div>
+      <div class="modal-body">
+        <label class="export-choice"><input type="radio" name="export-kind" value="pmi" checked /><span><b>CAD with PMI</b><br />The part, its tolerances and datums, visible callouts and views.</span></label>
+        <label class="export-choice"><input type="radio" name="export-kind" value="all" /><span><b>CAD with PMI, features and measuring paths</b><br />Also adds each feature and path as named curves you can select. <span id="export-counts"></span></span></label>
+        <div class="field-row unsaved-actions">
+          <button id="btn-export-cancel" type="button" class="btn">Cancel</button>
+          <button id="btn-export-go" type="submit" class="btn btn-primary">Export</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
   <!-- Unsaved work -->
   <div id="modal-unsaved" class="modal-backdrop hidden" role="dialog" aria-labelledby="unsaved-title">
     <div class="modal modal-small">

@@ -20,6 +20,10 @@ Work in any order. The panel on the right has three steps:
 
 The program is not proven on a machine. Moves are checked against the part only, not fixtures, the probe head or the table. The import into GEOPAK and CALYPSO still has to be tested. Older balloon links open as features and characteristics.
 
+## Export
+
+**Export AP242** offers two files. *CAD with PMI* holds the part, its tolerances and datums, visible callouts and views. *CAD with PMI, features and measuring paths* also holds every feature and path as named curves or points, on the layers "Features" and "Measuring paths". Circles are true circles. How a program shows them depends on that program, and MiCAT Planner has not been tested yet.
+
 ## Limits
 
 - STEP files up to 1.5 GB can be opened. Parts are read in small pieces, several at once. In testing on 4 processor cores, a made-up 190 MB file with 29,000 faces opened in about 100 seconds and used about 1.5 GB of memory.

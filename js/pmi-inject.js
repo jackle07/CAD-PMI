@@ -113,6 +113,14 @@ function matchFaces(fileFaces, modelSigs, wanted) {
   return { mapping, problems };
 }
 
+export const stepText = (s) => `'${[...String(s)].map((c) => {
+  if (c === "'") return "''";
+  if (c === '\\') return '\\\\';
+  const n = c.codePointAt(0);
+  if (n >= 32 && n < 127) return c;
+  return [...Array(c.length).keys()].map((i) => `\\X2\\${c.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')}\\X0\\`).join('');
+}).join('')}'`;
+
 // Writes one feature control frame. ctx: { add, pds, mm, datumIds }, faces: [{ id, rep }].
 function writeTolerance({ add, pds, mm, datumIds }, t, faces) {
   if (!GT_KINDS[t.kind]) throw new Error(`unknown tolerance kind ${t.kind}`);

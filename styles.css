@@ -402,3 +402,5 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .mp-found { font-size: 12px; padding: 2px 0; } .mp-mini { width: auto; font-size: 11px; padding: 2px 4px; }
 .mp-sticky { position: sticky; bottom: 0; background: var(--panel, #161b22); padding: 8px 0; }
 .mp-found .mp-grow { flex-direction: row; align-items: center; gap: 6px; }
+.export-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; line-height: 1.45; cursor: pointer; }
+.export-choice input { margin-top: 3px; }

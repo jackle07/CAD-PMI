@@ -1,5 +1,6 @@
 // Adds PMI to the STEP file the user opened, as new entities at its end. The geometry is copied byte for byte.
 import { writePmi } from './pmi-inject.js';
+import { writeFeatures } from './feature-export.js';
 import { writePresentation } from './pmi-present.js';
 
 const SCHEMA = "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'));";
@@ -32,6 +33,13 @@ export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, repo
     report(70, 'Adding visible callouts and PMI views...');
     const { home } = splitter.shells[0];
     Object.assign(pmi.counts, writePresentation(pmi, shown, { srep: home, ctx, scale: 1 / unitScale(splitter, ctx) }));
+  }
+
+  if (shown?.geometry) {
+    report(85, 'Adding features and measuring paths...');
+    const { counts, notes } = writeFeatures(pmi, shown.geometry, { srep: splitter.shells[0].home, ctx, scale: 1 / unitScale(splitter, ctx) });
+    Object.assign(pmi.counts, counts);
+    pmi.notes.push(...notes);
   }
 
   const { bytes, header, dataEnd, protocol } = splitter;

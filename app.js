@@ -1462,16 +1462,30 @@ $('btn-export-csv').addEventListener('click', () => {
   downloadCsv();
 });
 
-$('btn-export-ap242').addEventListener('click', async () => {
+$('btn-export-ap242').addEventListener('click', () => {
   if (!state.model) return toast('Load a STEP model first', 'err');
+  const r = measureUi.resolved();
+  $('export-counts').textContent = r ? `Now ${r.features.length} feature(s) and ${r.paths.length} path(s).` : '';
+  $('modal-export').classList.remove('hidden');
+  $('btn-export-go').focus();
+});
+$('btn-export-cancel').addEventListener('click', () => $('modal-export').classList.add('hidden'));
+$('modal-export').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('modal-export').classList.add('hidden'); });
+$('form-export').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('modal-export').classList.add('hidden');
   try {
+    await measureUi.settled?.();
+    const pmi = pmiView.exportData();
+    const all = new FormData($('form-export')).get('export-kind') === 'all' && measureUi.resolved();
+    if (all) pmi.geometry = { features: all.features, paths: all.paths };
     const { job_id } = await apiJson('/api/project/export/ap242', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ only_reviewed: false, pmi: pmiView.exportData() }),
+      body: JSON.stringify({ only_reviewed: false, pmi }),
     });
     const res = await pollJob(job_id, 'Exporting AP242 STEP');
-    toast(`Exported ${res.size_dimensions} dims, ${res.datums} datums, ${res.gdt_frames} GD&T, ${res.callouts} visible callouts, ${res.views} views (${res.size_mb} MB)`, 'ok');
+    toast(`Exported ${res.size_dimensions} dims, ${res.datums} datums, ${res.gdt_frames} GD&T, ${res.callouts} visible callouts, ${res.views} views${all ? `, ${res.features} features, ${res.paths} paths` : ''} (${res.size_mb} MB)`, 'ok');
     res.notes.forEach((n) => toast(n, 'err'));
     downloadStep();
   } catch (e) {

@@ -159,6 +159,7 @@ async function exportStep(pmi, tick) {
   const res = await engine({ cmd: 'export', key: entry.key, file: await stepFile(entry), links: S.links, datums: S.datums, faceIds: S.model.faceIds, pmi }, tick);
   S.lastExport = { name: `${base}_PMI.stp`, blob: res.blob };
   return { size_dimensions: res.counts.dims, datums: res.counts.datums, gdt_frames: res.counts.gdt, callouts: res.counts.callouts || 0, views: res.counts.views || 0,
+    features: res.counts.features || 0, paths: res.counts.paths || 0,
     size_mb: (res.blob.size / 1e6).toFixed(2), notes: res.notes };
 }
 // ---------------------------------------------------------------- project files

@@ -139,6 +139,7 @@ self.onmessage = async ({ data }) => {
     } else {
       const { text, notes, counts } = eng.exportAp242(links, datums, report);
       if (pmi?.callouts?.length) notes.push('This file is an assembly, so its callouts and views are not visible in the export yet');
+      if (pmi?.geometry) notes.push('This file is an assembly, so its features and measuring paths are not in the export yet');
       self.postMessage({ id, result: { blob: new Blob([text], { type: 'application/step' }), notes, counts } });
     }
   } catch (e) {

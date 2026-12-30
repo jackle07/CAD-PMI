@@ -2,15 +2,8 @@
 // dimensions, tolerances, datums and faces, and saved views. Structure follows the MBx-IF recommended
 // practices for PMI (v4.1, sections 8.2, 9.3 and 9.4).
 import { frameOf, to3d } from './pmi-layout.js';
-import { stepReal } from './pmi-inject.js';
+import { stepReal, stepText } from './pmi-inject.js';
 
-const stepText = (s) => `'${[...String(s)].map((c) => {
-  if (c === "'") return "''";
-  if (c === '\\') return '\\\\';
-  const n = c.codePointAt(0);
-  if (n >= 32 && n < 127) return c;
-  return [...Array(c.length).keys()].map((i) => `\\X2\\${c.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')}\\X0\\`).join('');
-}).join('')}'`;
 const num = (v) => stepReal(Math.abs(v) < 1e-9 ? 0 : Number(v.toFixed(6)));
 
 // pmi: the result of writePmi; new entities are added to pmi.lines. scale: file length units per millimetre.
