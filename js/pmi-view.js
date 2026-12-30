@@ -346,7 +346,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     setExtra(links, measured = {}) { if (JSON.stringify([links, measured]) === JSON.stringify([extra, dims])) return null; extra = links; dims = measured; return refresh(); },
     select(key) { picked = callouts.some((c) => c.key === key) ? key : null; mode = null; draw(); renderBar(); },
     // What the AP242 export needs, as plain data.
-    exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views, extra }),
+    exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views, extra, dims }),
     debug: () => ({ callouts, views, pmi }),
   };
 }

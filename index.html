@@ -23,6 +23,7 @@
         <span class="brand-mark">⌖</span>
         <span class="brand-title">CAD PMI Studio</span>
         <span class="badge badge-subtle" title="Files you open stay on your computer. Use Save Project to keep your work.">Runs in your browser</span>
+        <span id="app-version" class="app-version" title="When the version you have open was published"></span>
       </div>
 
       <div class="toolbar-group">
@@ -487,6 +488,47 @@
   <!-- Toast container -->
   <div id="toast-box" class="toast-box"></div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module">
+    // The host lets a browser keep files for 10 minutes, so after an update a plain refresh could still run the old app.
+    // Every file is therefore checked with the server first, and only then is the app started.
+    const seen = new Set();
+    const check = (url) => fetch(url, { cache: 'no-cache' });
+    async function fresh(url) {
+      if (seen.has(url)) return;
+      seen.add(url);
+      try {
+        const text = await (await check(url)).text();
+        const next = [...text.matchAll(/(?:from\s*|import\s*\(?\s*|new URL\(\s*)'(\.{1,2}\/[\w./-]+\.js)'/g)].map((m) => new URL(m[1], url).href);
+        await Promise.all(next.filter((u) => !u.includes('/vendor/')).map(fresh));
+      } catch { /* no connection: use what the browser has */ }
+    }
+    const published = (r) => Date.parse(r.headers.get('last-modified')) || 0;
+    const page = location.href.split('#')[0];
+    let version = 0;
+    try { version = published(await check(page)); } catch { /* as above */ }
+    if (version && version > Date.parse(document.lastModified) + 1500 && sessionStorage.getItem('cadpmi.reloaded') !== String(version)) {
+      sessionStorage.setItem('cadpmi.reloaded', version);
+      location.reload();
+    } else {
+      const old = document.querySelector('link[rel=stylesheet]');
+      const css = Object.assign(old.cloneNode(), { href: `./styles.css?v=${version}`, onload: () => old.remove() });
+      if (version) old.after(css);
+      await fresh(new URL('./app.js', page).href);
+      await import('./app.js');
+      const label = document.getElementById('app-version');
+      if (version) label.textContent = `Version ${new Date(version).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+      let last = Date.now();
+      window.addEventListener('focus', async () => { // a page left open says when there is something newer
+        if (Date.now() - last < 60000) return;
+        last = Date.now();
+        try {
+          if (published(await check(page)) <= version) return;
+          label.textContent = 'New version online: refresh';
+          label.title = 'Save your project first, then refresh the page.';
+          label.classList.add('newer');
+        } catch { /* as above */ }
+      });
+    }
+  </script>
 </body>
 </html>

@@ -170,7 +170,9 @@ function writeAspect(add, pds, faces, single = 'SHAPE_ASPECT') {
 
 // Writes datums, dimensions and tolerances as new entities, starting at number `next`.
 // faceOf(i) gives { id, rep } of model face i in the STEP file.
-export function writePmi({ links, extra = {}, datums, faceOf, pds, ctx, next }) {
+// dims: what a position, distance or angle is measured between, by callout key (dimensionOf in project-model.js).
+// srep and scale (file length units per millimetre) are needed for the origin of X, Y and Z positions.
+export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ctx, srep, scale = 1, next }) {
   const lines = [];
   const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
   const notes = [];
@@ -188,14 +190,54 @@ export function writePmi({ links, extra = {}, datums, faceOf, pds, ctx, next }) 
     written.set(`d${letter}`, { id: feature, aspects: [feature] });
     counts.datums++;
   }
-  const dimension = (key, nominal, tolText, entity, aspects) => {
+  let deg = 0;
+  const degrees = () => {
+    if (!deg) {
+      const rad = add('( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )');
+      const one = add(`PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(${stepReal(Math.PI / 180)}),#${rad})`);
+      deg = add(`( CONVERSION_BASED_UNIT('DEGREE',#${one}) NAMED_UNIT(#${add('DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.)')}) PLANE_ANGLE_UNIT() )`);
+    }
+    return deg;
+  };
+  const angular = (key, nominal, tolText, entity, aspects) => {
+    const unit = degrees();
+    const v = add(`( MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(${stepReal(nominal)}),#${unit}) PLANE_ANGLE_MEASURE_WITH_UNIT() REPRESENTATION_ITEM('nominal value') )`);
+    finish(key, v, tolText, entity, aspects, (t) => add(`PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(${stepReal(t)}),#${unit})`));
+  };
+  const which = (angle) => `.${angle < 90 ? 'SMALL' : angle > 90 ? 'LARGE' : 'EQUAL'}.`;
+  // The direction a dimension is measured in: the x axis of a placement named 'orientation' (recommended practice 5.1.3).
+  const orientation = (dir) => {
+    const side = Math.abs(dir[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0];
+    const z = [dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2], dir[0] * side[1] - dir[1] * side[0]];
+    const l = Math.hypot(...z);
+    const d = (p) => add(`DIRECTION('',(${p.map((x) => stepReal(Math.abs(x) < 1e-12 ? 0 : x)).join(',')}))`);
+    return add(`AXIS2_PLACEMENT_3D('orientation',#${add("CARTESIAN_POINT('',(0.,0.,0.))")},#${d(z.map((x) => x / l))},#${d(dir)})`);
+  };
+  const origins = new Map(); // the zero points of coordinate systems, as supplemental geometry
+  const origin = (p) => {
+    const k = p.map((x) => x.toFixed(6)).join();
+    if (!origins.has(k)) {
+      const pt = add(`CARTESIAN_POINT('origin',(${p.map((x) => stepReal(Math.abs(x) < 1e-9 ? 0 : x * scale)).join(',')}))`);
+      const rep = add(`CONSTRUCTIVE_GEOMETRY_REPRESENTATION('supplemental geometry',(#${pt}),#${ctx})`);
+      add(`CONSTRUCTIVE_GEOMETRY_REPRESENTATION_RELATIONSHIP('supplemental geometry','',#${srep},#${rep})`);
+      const sa = add(`DERIVED_SHAPE_ASPECT('origin','',#${pds},.F.)`); // readers look for a point only behind a derived aspect
+      add(`SHAPE_ASPECT_DERIVING_RELATIONSHIP('','',#${sa},#${add(`SHAPE_ASPECT('part','',#${pds},.T.)`)})`);
+      add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${sa},#${rep},#${pt})`);
+      origins.set(k, sa);
+    }
+    return origins.get(k);
+  };
+  const dimension = (key, nominal, tolText, entity, aspects, dir = null) => {
     const v = add(`( LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(${stepReal(nominal)}),#${mm}) REPRESENTATION_ITEM('nominal value') )`);
-    const rep = add(`SHAPE_DIMENSION_REPRESENTATION('',(#${v}),#${ctx})`);
+    finish(key, v, tolText, entity, aspects, (t) => add(`MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t)}),#${mm})`), dir);
+  };
+  const finish = (key, v, tolText, entity, aspects, limit, dir = null) => {
+    const rep = add(`SHAPE_DIMENSION_REPRESENTATION('',(#${v}${dir ? `,#${orientation(dir)}` : ''}),#${ctx})`);
     const dim = add(entity);
     add(`DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#${dim},#${rep})`);
-    const tol = parseToleranceStrict(tolText);
+    const tol = Array.isArray(tolText) ? tolText : parseToleranceStrict(tolText); // [below, above]
     if (tol) {
-      const [lo, hi] = [0 - tol[0], tol[1]].map((t) => add(`MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t)}),#${mm})`));
+      const [lo, hi] = [0 - tol[0], tol[1]].map(limit);
       add(`PLUS_MINUS_TOLERANCE(#${add(`TOLERANCE_VALUE(#${lo},#${hi})`)},#${dim})`);
     }
     written.set(key, { id: dim, aspects });
@@ -206,6 +248,8 @@ export function writePmi({ links, extra = {}, datums, faceOf, pds, ctx, next }) 
   for (const [key, who, L] of all) {
     const faces = facesOf(L.faces);
     const nominal = toFloat(L.nominal);
+    const dim = dims[key];
+    const only = (why) => notes.push(`${who}: only the visible callout is in the file, not the value as data${why ? ` (${why})` : ''}`);
     if (!faces.length) notes.push(`${who}: no usable faces, skipped`);
     else if (L.callout === 'gdt') {
       const g = L.gdt || {};
@@ -218,8 +262,28 @@ export function writePmi({ links, extra = {}, datums, faceOf, pds, ctx, next }) 
       const to = facesOf(L.faces2);
       if (!to.length || nominal === null) { notes.push(`${who}: a distance needs TO faces and a numeric nominal, skipped`); continue; }
       const [p, q] = [writeAspect(add, pds, faces), writeAspect(add, pds, to)];
-      dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${p},#${q})`, [p, q]);
-    } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) notes.push(`${who}: only its callout is in the file, not the value as data`);
+      dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${p},#${q})`, [p, q], dim?.fixed ? dim.dir : null);
+    } else if (dim?.type === 'cone') {
+      if (!(nominal > 0)) { only('type the angle'); continue; }
+      const a = writeAspect(add, pds, faces);
+      angular(key, nominal, L.tolerance, `ANGULAR_SIZE(#${a},'',${which(nominal)})`, [a]);
+    } else if (L.dim_type === 'angle') {
+      const sides = dim?.ends ? dim.ends.map((e) => (e.made ? [] : facesOf(e.faces))) : faces.length === 2 ? faces.map((f) => [f]) : [[], []];
+      if (!(nominal > 0)) only('type the angle');
+      else if (sides.some((s) => !s.length)) only('it uses a constructed feature');
+      else {
+        const [p, q] = sides.map((s) => writeAspect(add, pds, s));
+        angular(key, nominal, L.tolerance, `ANGULAR_LOCATION('',$,#${p},#${q},${which(nominal)})`, [p, q]);
+      }
+    } else if (['x', 'y', 'z'].includes(dim?.kind)) { // a distance from the origin, measured along the axis
+      if (!nominal) only('STEP cannot hold a distance of 0');
+      else if (dim.ends[1].made) only('it uses a constructed feature');
+      else {
+        const [o, p] = [origin(dim.ends[0].p), writeAspect(add, pds, faces)];
+        const tol = nominal < 0 && parseToleranceStrict(L.tolerance); // on the minus side the direction turns round, and so do the limits
+        dimension(key, Math.abs(nominal), tol ? [tol[1], tol[0]] : L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${o},#${p})`, [o, p], nominal < 0 ? dim.dir.map((x) => 0 - x) : dim.dir);
+      }
+    } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) only(nominal === null ? 'type the nominal' : '');
     else {
       const a = writeAspect(add, pds, faces);
       dimension(key, nominal, L.tolerance, `DIMENSIONAL_SIZE(#${a},'${L.dim_type}')`, [a]);

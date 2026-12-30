@@ -340,7 +340,7 @@ function dimensionFromFaces(link, faces) {
   return { type: 'linear', kind: 'distance', ends, dir };
 }
 const usable = (dim) => {
-  if (!dim) return false;
+  if (!dim?.ends) return false;
   const [a, b] = dim.ends;
   if (dim.type === 'angle') return Math.hypot(...cross(a.d, b.d)) > 1e-3;
   return Math.hypot(...dim.dir) > 0.5 && Math.abs(dot(dim.dir, b.p.map((x, i) => x - a.p[i]))) > 1e-4;

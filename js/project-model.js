@@ -473,13 +473,14 @@ export function dimensionOf(project, c) {
   const axis = (k) => (frame ? frame['xyz'[k]] : [0, 1, 2].map((i) => (i === k ? 1 : 0)));
   const spot = (p) => ({ kind: 'point', p, d: null, faces: [] });
   if (['x', 'y', 'z'].includes(c.kind)) return a.p ? { type: 'linear', kind: c.kind, ends: [spot(frame ? frame.o : [0, 0, 0]), a], dir: axis('xyz'.indexOf(c.kind)) } : null;
+  if (c.kind === 'coneangle') return { type: 'cone', kind: c.kind };
   if (c.kind === 'length') { const g = tryGeometry(project, c.features[0]).geometry; return g.kind === 'line' && g.a && g.b ? { type: 'linear', kind: c.kind, ends: [spot(g.a), spot(g.b)], dir: unit(sub(g.b, g.a)) } : null; }
   const b = end(c.features2[0]);
   if (!b || !a.p || !b.p) return null;
   if (c.kind === 'angle') return a.d && b.d ? { type: 'angle', kind: c.kind, ends: [a, b] } : null;
   if (c.kind !== 'distance') return null;
   const k = 'XYZ'.indexOf(c.axis);
-  return { type: 'linear', kind: c.kind, ends: [a, b], dir: k >= 0 ? axis(k) : distanceBetween(tryGeometry(project, c.features[0]).geometry, tryGeometry(project, c.features2[0]).geometry, c.axis).dir };
+  return { type: 'linear', kind: c.kind, ends: [a, b], fixed: k >= 0, dir: k >= 0 ? axis(k) : distanceBetween(tryGeometry(project, c.features[0]).geometry, tryGeometry(project, c.features2[0]).geometry, c.axis).dir };
 }
 const drawable = (project, c) => { try { return dimensionOf(project, c); } catch { return null; } };
 export function checkCharacteristic(project, c) { // plain messages; empty when it is complete
