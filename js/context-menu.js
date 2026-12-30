@@ -9,7 +9,7 @@ export function showMenu(x, y, items) {
   const close = () => { drop(0); open = null; for (const [t, f] of listeners) window.removeEventListener(t, f, true); if (document.activeElement === document.body) before?.focus?.({ preventScroll: true }); };
   const tidy = (list) => list.filter(Boolean).filter((v, i, a) => v !== '-' || (i && i < a.length - 1 && a[i - 1] !== '-' && !a[i - 1].head)).filter((v) => v === '-' || !v.sub || v.sub.filter(Boolean).length);
   function level(list, px, py, parent) {
-    const el = document.createElement('div'); el.className = 'ctx-menu'; el.setAttribute('role', 'menu'); const n = levels.length;
+    const el = document.createElement('div'); el.className = 'ctx-menu'; el.setAttribute('role', 'menu'); el.addEventListener('contextmenu', (e) => e.preventDefault()); const n = levels.length;
     for (const it of tidy(list)) {
       if (it === '-') { el.append(Object.assign(document.createElement('div'), { className: 'ctx-sep' })); continue; }
       if (it.head) { el.append(Object.assign(document.createElement('div'), { className: 'ctx-head', textContent: it.head })); continue; }

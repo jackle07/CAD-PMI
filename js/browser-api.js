@@ -2,7 +2,7 @@
 // Opened files and all work stay in this tab's memory until the user saves a project file.
 import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
 import { convertLinks } from './laptop-links.js';
-import { BALLOON_COLORS, balloonSize, balloonedPdf, freePlace, parseDimension, readAt, textEdge, textMiddle } from './balloons.js';
+import { BALLOON_COLORS, balloonSize, balloonedPdf, freePlace, joinLines, parseDimension, readAt, readIn, textEdge, textMiddle } from './balloons.js';
 import { PdfDrawing } from './pdf-engine.js';
 
 const SAMPLE = 'sample-bracket';
@@ -176,23 +176,82 @@ function setMarks(marks) {
   S.pdf.marks = sameSize({ size: marks?.size, mine: list, removed: marks?.removed || [], covers: (marks?.covers || []).filter((c) => S.pdf.pages[c.page]), color: BALLOON_COLORS.some(([, c]) => c === marks?.color) ? marks.color : BALLOON_COLORS[0][1] }, S.pdf);
   S.pdfEntry.marks = S.pdf.marks;
 }
-function placeBalloon({ page, x, y, n }) { // reads the dimension at the clicked point and puts a balloon next to it
+// The symbol of a tolerance frame is often drawn with lines, so it is read from the picture.
+async function withSymbol(pdf, page, read, row) {
+  if (!row.gdt || guessGdt(row)) return row;
+  try {
+    const { size, half, u } = read;
+    const [mx, my] = textMiddle(read);
+    const at = (a, b) => [mx + a * u[0] - b * u[1], my + a * u[1] + b * u[0]];
+    const ends = [at(-half - 3.5 * size, -1.4 * size), at(half + 1.5 * size, 1.4 * size)];
+    const [xs, ys] = [0, 1].map((i) => ends.map((e) => e[i]).sort((a, b) => a - b));
+    let { canvas } = await pdf.area(page, [xs[0], ys[0], xs[1], ys[1]]);
+    if (Math.abs(u[1]) > 0.7) { // text that runs up or down the sheet
+      const turned = Object.assign(document.createElement('canvas'), { width: canvas.height, height: canvas.width });
+      const c = turned.getContext('2d');
+      c.translate(turned.width / 2, turned.height / 2);
+      c.rotate(u[1] < 0 ? Math.PI / 2 : -Math.PI / 2);
+      c.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+      canvas = turned;
+    }
+    const symbol = await (await import('./read-picture.js')).readSymbol(canvas);
+    return symbol ? parseDimension(`${symbol} ${read.text}`) : row;
+  } catch (e) { console.warn('symbol not read', e); return row; }
+}
+// The dimensions and tolerance frames inside a box on the drawing: from the PDF's text, or read from the picture when there is none.
+async function readArea({ page, box }) {
+  const pdf = needPdf();
+  const printed = pdf.pages[page].balloons.filter((b) => b.circled);
+  const words = pdf.words[page].filter((w) => !(/^\s*\d+\s*$/.test(w.s) && printed.some((b) => Math.hypot(w.x - b.cx, w.y - b.cy) < b.r)));
+  const items = [];
+  for (const { text, row, read } of readIn(words, box)) {
+    const [mx, my] = textMiddle(read);
+    const [w, h] = [read.half + read.size * 0.2, read.size * 0.6].map((v, i) => [v * Math.abs(read.u[i]), v * Math.abs(read.u[1 - i])]).reduce((a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
+    items.push({ text, row: await withSymbol(pdf, page, read, row), box: [mx - w, my - h, mx + w, my + h], size: read.size });
+  }
+  if (items.length) return { items, from: 'text' };
+  const { canvas, k } = await pdf.area(page, box);
+  const { readPicture } = await import('./read-picture.js');
+  for (const { text, row, sure, box: b } of joinLines(await readPicture(canvas))) {
+    const at = [box[0] + b[0] / k, box[1] + b[1] / k, box[0] + b[2] / k, box[1] + b[3] / k];
+    items.push({ text, row: sure ? row : { ...row, uncertain: true }, box: at, size: Math.min(at[2] - at[0], at[3] - at[1]) });
+  }
+  return { items, from: 'picture' };
+}
+// Puts balloons next to texts that were read from a box. list: [{ n, row, box, size }]
+function placeRows({ page, list }) {
+  const pdf = needPdf();
+  const { width, height } = pdf.pages[page];
+  const as = ({ box: [x0, y0, x1, y1] }) => ({ x: x0, y: (y0 + y1) / 2, u: [1, 0], v: [0, -1], len: x1 - x0, size: y1 - y0 });
+  const words = [...pdf.words[page], ...list.map(as)];
+  for (const { n, row, box, size } of list) {
+    const r = balloonSize(pdf.marks, pdf.pages) || Math.max(13, Math.min(60, size ? size * 1.15 : Math.max(width, height) / 130));
+    const [mx, my] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+    const { balloons } = pdf.summary().pages[page];
+    const side = [box[0] - r * 1.5, box[2] + r * 1.5].map((x) => freePlace(x, my, r * 0.35, { words, balloons, width, height }, r)).sort((a, b) => a[2] - b[2])[0];
+    setMarks({ ...pdf.marks, mine: [...pdf.marks.mine, { n, page, cx: side[0], cy: side[1], r, ax: mx, ay: my, row: row || parseDimension('') }] });
+  }
+  save();
+  return pdf.summary();
+}
+async function placeBalloon({ page, x, y, n }) { // reads the dimension at the clicked point and puts a balloon next to it
   const pdf = needPdf();
   const words = pdf.words[page];
   const read = readAt(words, x, y);
+  const row = read ? await withSymbol(pdf, page, read, parseDimension(read.text)) : parseDimension('');
   const size = pdf.pages[page];
   const r = balloonSize(pdf.marks, pdf.pages) || Math.max(13, Math.min(60, read ? read.size * 1.15 : Math.max(size.width, size.height) / 130));
   const seen = pdf.summary().pages[page];
   const [mx, my] = read ? textMiddle(read) : [x, y];
   const [cx, cy] = freePlace(mx, my, r, { words, balloons: seen.balloons, width: size.width, height: size.height });
   const [ax, ay] = read ? textEdge(read, cx, cy) : [x, y];
-  setMarks({ ...pdf.marks, mine: [...pdf.marks.mine, { n, page, cx, cy, r, ax, ay, row: parseDimension(read?.text || '') }] });
+  setMarks({ ...pdf.marks, mine: [...pdf.marks.mine, { n, page, cx, cy, r, ax, ay, row }] });
   save();
   return pdf.summary();
 }
 function rowOf(n) {
   const mark = S.pdf?.marks.mine.find((b) => b.n === n);
-  return mark && (mark.row?.text_on_drawing || mark.row?.nominal) ? mark.row : S.prefill[n] || (mark ? mark.row : null);
+  return mark && (mark.row?.text_on_drawing || mark.row?.nominal || mark.row?.category) ? mark.row : S.prefill[n] || (mark ? mark.row : null);
 }
 async function saveBallooned() {
   const pdf = needPdf();
@@ -307,8 +366,10 @@ const routes = [
     return { name: file.name, path: file.name };
   }],
   ['POST', /^\/api\/pdf\/load$/, (_, b) => loadPdf(b)],
-  ['GET', /^\/api\/pdf\/prefill\/(\d+)$/, ([n]) => { const row = rowOf(Number(n)); return row ? { found: Boolean(row.text_on_drawing || row.nominal), row, gdt_guess: guessGdt(row) } : { found: false }; }],
+  ['GET', /^\/api\/pdf\/prefill\/(\d+)$/, ([n]) => { const row = rowOf(Number(n)); return row ? { found: Boolean(row.text_on_drawing || row.nominal || row.category), row, gdt_guess: guessGdt(row) } : { found: false }; }],
   ['POST', /^\/api\/pdf\/balloon$/, (_, b) => placeBalloon(b)],
+  ['POST', /^\/api\/pdf\/read-area$/, (_, b) => readArea(b)],
+  ['POST', /^\/api\/pdf\/balloons$/, (_, b) => placeRows(b)],
   ['POST', /^\/api\/pdf\/marks$/, (_, b) => { needPdf(); setMarks(b); save(); return S.pdf.summary(); }],
   ['POST', /^\/api\/pdf\/ballooned$/, saveBallooned],
   ['POST', /^\/api\/project\/reset$/, () => {

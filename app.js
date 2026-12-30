@@ -679,7 +679,8 @@ function renderPdfOverlays() {
     el.title = `Balloon ${b.n}. Drag to move it, right-click for more.`;
     if (b.circled) el.classList.add('circled');
     if (b.mine) drawOwnBalloon(el, b); else dragBalloon(el, b, 'cx', 'cy');
-    el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); balloonMenu(b.n, e.clientX, e.clientY); });
+    el.dataset.n = b.n;
+    if (b.row?.uncertain && !characteristics().some((c) => c.balloon === b.n)) el.classList.add('unsure');
     const L = state.links[String(b.n)];
     if (L) el.classList.add(L.reviewed === false ? 'linked-unreviewed' : 'linked-reviewed');
     if (b.n === state.curBalloon) el.classList.add('selected');
@@ -700,7 +701,7 @@ function renderPdfOverlays() {
 let pdfDragging = false;
 let pdfDragStart = [0, 0, 0, 0];
 pdfVp.addEventListener('pointerdown', (e) => {
-  if (e.button === 2) return; // the right button opens the menu
+  if (e.button === 2) return; // the right button draws a box or opens the menu
   if (e.target.classList.contains('balloon-hit') || e.target.closest('.balloon-bar') || e.target.closest('button, a, input, label, .empty-state')) return;
   pdfDragging = true;
   pdfDragStart = [e.clientX, e.clientY, state.pdfPanX, state.pdfPanY];
@@ -827,27 +828,168 @@ async function sendMarks(marks) {
 }
 const characteristics = () => measureUi.saveData?.()?.characteristics || [];
 const printedNumbers = () => state.pdf.pages.flatMap((p) => p.balloons.map((b) => b.n));
-function nextNumber() { // first a characteristic that has a number but no balloon yet, then one after the highest
-  const there = new Set(printedNumbers());
+function nextNumber(there = new Set(printedNumbers())) { // first a characteristic that has a number but no balloon yet, then one after the highest
   const waiting = [...characteristics().map((c) => c.balloon), ...Object.keys(state.links).map(Number)].filter((n) => n > 0 && !there.has(n));
   return waiting.length ? Math.min(...waiting) : Math.max(0, ...there) + 1;
 }
 let hintTimer = null;
-$('btn-balloon').addEventListener('click', () => { // balloons are only added from the right-click menu; this says so
-  if (!state.pdf) { toast('Open a drawing first', 'err'); return; }
-  $('balloon-hint').classList.remove('hidden');
+function hint(text, ms = 0) {
   clearTimeout(hintTimer);
-  hintTimer = setTimeout(() => $('balloon-hint').classList.add('hidden'), 6000);
+  $('balloon-hint').textContent = text;
+  $('balloon-hint').classList.toggle('hidden', !text);
+  if (ms) hintTimer = setTimeout(() => hint(''), ms);
+}
+// The box: drag with the right button, or press Select area and drag once with the left. Its text goes into a new
+// balloon, or into balloon `into` when the box was asked for from there.
+let boxTool = null;
+function armBox(into = null) {
+  if (!state.pdf) { toast('Open a drawing first', 'err'); return; }
+  closePick();
+  boxTool = { into };
+  pdfVp.classList.add('boxing');
+  $('btn-balloon').classList.add('active');
+  hint(into ? `Drag a box around the text of balloon ${into}. Esc cancels.` : 'Drag a box around a dimension or a tolerance frame. Esc cancels.');
+}
+function dropBox() {
+  if (!boxTool) return;
+  boxTool = null;
+  pdfVp.classList.remove('boxing');
+  $('btn-balloon').classList.remove('active');
+  hint('');
+}
+$('btn-balloon').addEventListener('click', () => (boxTool ? dropBox() : armBox()));
+$('btn-balloon-read').addEventListener('click', () => armBox(state.curBalloon));
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  dropBox();
+  closePick();
 });
+let areaBox = null; // shown until its text has been used
+function drawArea(box) {
+  areaBox?.remove();
+  areaBox = null;
+  if (!box) return;
+  areaBox = Object.assign(document.createElement('div'), { className: 'area-box' });
+  areaBox.style.borderWidth = `${2 / state.pdfZoom}px`;
+  Object.assign(areaBox.style, { left: `${box[0]}px`, top: `${box[1]}px`, width: `${box[2] - box[0]}px`, height: `${box[3] - box[1]}px` });
+  pdfStage.append(areaBox);
+}
+function rightMenu(target, clientX, clientY, [x, y]) {
+  const hit = target.closest?.('.balloon-hit');
+  if (hit) { balloonMenu(Number(hit.dataset.n), clientX, clientY); return; }
+  const page = state.pdf.pages[state.pdfPage];
+  if (x < 0 || y < 0 || x > page.width || y > page.height) return;
+  showMenu(clientX, clientY, [{ label: 'Add balloon here', run: () => addBalloon(state.pdfPage, x, y) }, { label: 'Read text from a box', run: () => armBox() }]);
+}
+let rightDone = 0;
+let rightHeld = false;
+pdfVp.addEventListener('pointerdown', (e) => {
+  const right = e.button === 2;
+  if (!state.pdf || (!right && !(boxTool && e.button === 0)) || e.target.closest('.balloon-bar, .empty-state')) return;
+  e.stopPropagation();
+  e.preventDefault();
+  rightHeld = right;
+  const { target } = e;
+  const from = pdfPoint(e);
+  const [cx, cy] = [e.clientX, e.clientY];
+  const page = state.pdf.pages[state.pdfPage];
+  let box = null;
+  const move = (ev) => {
+    if (!box && Math.hypot(ev.clientX - cx, ev.clientY - cy) < 6) return;
+    if (!box) closePick();
+    const to = pdfPoint(ev);
+    const [xs, ys] = [0, 1].map((i) => [from[i], to[i]].map((v) => Math.max(0, Math.min([page.width, page.height][i], v))).sort((a, b) => a - b));
+    box = [xs[0], ys[0], xs[1], ys[1]];
+    drawArea(box);
+  };
+  const end = (ev) => {
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', end, true);
+    window.removeEventListener('pointercancel', end, true);
+    rightHeld = false;
+    if (right) rightDone = performance.now();
+    const big = box && box[2] - box[0] > 3 && box[3] - box[1] > 3;
+    if (ev.type === 'pointercancel' || (box && !big)) { drawArea(null); return; }
+    if (big) { const into = boxTool?.into || null; dropBox(); readBox(page.page, box, into); return; }
+    if (right) { dropBox(); rightMenu(target, cx, cy, from); }
+  };
+  window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', end, true);
+  window.addEventListener('pointercancel', end, true);
+}, true);
 pdfVp.addEventListener('contextmenu', (e) => {
   if (!state.pdf || e.target.closest('.balloon-bar')) return;
   e.preventDefault();
-  const [x, y] = pdfPoint(e);
-  const page = state.pdf.pages[state.pdfPage];
-  if (x < 0 || y < 0 || x > page.width || y > page.height) return;
-  $('balloon-hint').classList.add('hidden');
-  showMenu(e.clientX, e.clientY, [{ label: 'Add balloon here', run: () => addBalloon(state.pdfPage, x, y) }]);
+  if (rightHeld || performance.now() - rightDone < 500) return; // the mouse button is handled above; this is for touch and the keyboard
+  rightMenu(e.target, e.clientX, e.clientY, pdfPoint(e));
 });
+// The text as it looks on the drawing, with the symbol of a tolerance frame.
+function shownText(row, text) {
+  const k = state.gdtKinds.find((x) => x.id === kindIn(row));
+  return `${k ? `${k.symbol} ` : ''}${(k ? row.text_on_drawing.replace(kindWords(), '') : row.text_on_drawing || text).trim()}`;
+}
+let reading = 0;
+async function readBox(page, box, into) {
+  const id = ++reading;
+  const slow = setTimeout(() => hint('Reading the text in the box...'), 250);
+  try {
+    const { items } = await apiJson('/api/pdf/read-area', { method: 'POST', body: JSON.stringify({ page, box }) });
+    if (id !== reading) return;
+    if (items.length > 1) { choose(page, box, items, into); return; }
+    if (into) {
+      if (items.length) await fillFrom(into, items[0].row);
+      else toast('No text could be read in the box', 'info');
+    } else await addFrom(page, items.length ? items : [{ row: null, box }]);
+    drawArea(null);
+  } catch (err) { toast(err.message, 'err'); drawArea(null); } finally { clearTimeout(slow); if (id === reading) hint(''); }
+}
+function closePick() {
+  if ($('area-pick').classList.contains('hidden')) return;
+  $('area-pick').classList.add('hidden');
+  drawArea(null);
+  if (state.pdf) showBalloonBar();
+}
+// More than one text in the box: the user says which ones get a balloon.
+function choose(page, box, items, into) {
+  const form = $('area-pick');
+  const make = (tag, props, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
+  const ticks = items.map((it, i) => make('input', { type: into ? 'radio' : 'checkbox', name: 'area-item', checked: into ? i === 0 : Boolean(it.row.nominal || it.row.gdt) }));
+  const add = make('button', { type: 'submit', className: 'btn btn-sm btn-primary' });
+  const count = () => { const n = ticks.filter((t) => t.checked).length; add.disabled = !n; add.textContent = into ? `Use for balloon ${into}` : n === 1 ? 'Add 1 balloon' : `Add ${n} balloons`; };
+  ticks.forEach((t) => t.addEventListener('change', count));
+  form.replaceChildren(make('b', {}, into ? `Which text belongs to balloon ${into}?` : `${items.length} texts in the box. Each one gets its own balloon.`),
+    ...items.map((it, i) => make('label', { className: 'area-item' }, ticks[i], shownText(it.row, it.text), ...(it.row.uncertain ? [make('small', {}, 'not sure')] : []))),
+    make('span', { className: 'btn-set' }, add, make('button', { type: 'button', className: 'btn btn-sm', textContent: 'Cancel', onclick: closePick })));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const picked = items.filter((_, i) => ticks[i].checked);
+    closePick();
+    try { if (into) await fillFrom(into, picked[0].row); else await addFrom(page, picked); } catch (err) { toast(err.message, 'err'); }
+  };
+  count();
+  $('balloon-bar').classList.add('hidden');
+  form.classList.remove('hidden');
+  add.focus({ preventScroll: true });
+}
+async function addFrom(page, items) {
+  await measureUi.settled?.();
+  const there = new Set(printedNumbers());
+  const list = items.map((it) => { const n = nextNumber(there); there.add(n); return { n, row: it.row, box: it.box, size: it.size }; });
+  state.pdf = await apiJson('/api/pdf/balloons', { method: 'POST', body: JSON.stringify({ page, list }) });
+  renderPdfOverlays();
+  await selectBalloon(list[0].n, false);
+  if (list.length > 1) toast(`Added balloons ${list.map((l) => l.n).join(', ').replace(/, (\d+)$/, ' and $1')}`, 'ok');
+}
+async function fillFrom(n, row) { // into a balloon that is already there
+  if (!markOf(n)) takeOver(state.pdf.pages[state.pdfPage].balloons.find((b) => b.n === n));
+  const mark = markOf(n);
+  mark.row = row;
+  mark.kind = kindIn(row) || (row.gdt ? mark.kind : '');
+  if (row.gdt && mark.kind) row.category = mark.kind.replace(/_/g, ' ');
+  await sendMarks(state.pdf.marks);
+  await measureUi.fillBalloon(n);
+  await selectBalloon(n, false, false);
+}
 async function addBalloon(page, x, y) {
   try {
     await measureUi.settled?.();
@@ -875,7 +1017,10 @@ function showBalloonBar() {
     $('inp-balloon-text').value = mark.row?.text_on_drawing || '';
     sel.value = mark.kind || kindIn(mark.row) || mark.row?.dim_type || '';
   }
-  $('balloon-note').textContent = !mark ? 'Printed on the drawing. Drag it to move it.' : has ? 'Its values are in the Characteristics tab.' : mark.row?.text_on_drawing ? mark.row.gdt && !mark.kind && !/[a-z]{5}/i.test(mark.row.text_on_drawing) ? 'The symbol could not be read. Choose the type.' : 'Read from the drawing. Check it.' : 'No text could be read here. Type it, or fill in the characteristic.';
+  const unsure = Boolean(mark?.row?.uncertain) && !has;
+  $('balloon-note').classList.toggle('unsure', unsure);
+  $('btn-balloon-sure').classList.toggle('hidden', !unsure);
+  $('balloon-note').textContent = !mark ? 'Printed on the drawing. Drag it to move it.' : has ? 'Its values are in the Characteristics tab.' : unsure ? 'Read from the picture and not certain. Compare it with the drawing.' : mark.row?.text_on_drawing ? mark.row.gdt && !mark.kind && !/[a-z]{5}/i.test(mark.row.text_on_drawing) ? 'The symbol could not be read. Choose the type.' : 'Read from the drawing. Check it.' : 'No text could be read here. Press Read from a box and drag around it, or type it.';
 }
 async function editMark(change) {
   const n = state.curBalloon;
@@ -888,15 +1033,22 @@ async function editMark(change) {
 const kindIn = (row) => state.gdtKinds.find((k) => (row?.text_on_drawing || '').toLowerCase().includes(k.id.replace(/_/g, ' ')))?.id || '';
 const kindWords = () => new RegExp(`\\b(${state.gdtKinds.map((k) => k.id.replace(/_/g, ' ')).join('|')})\\b`, 'ig');
 $('inp-balloon-text').addEventListener('change', (e) => editMark((m) => {
+  const { kind } = m;
   m.row = parseDimension(e.target.value);
   m.kind = kindIn(m.row);
+  if (!m.kind && state.gdtKinds.some((k) => k.id === kind) && (m.row.gdt || !m.row.nominal || /^Ø?\s*[\d.]+$/.test(m.row.text_on_drawing))) { // the type was chosen first, and only the value typed
+    m.row = { ...parseDimension(`${kind.replace(/_/g, ' ')} ${m.row.text_on_drawing}`), category: kind.replace(/_/g, ' ') };
+    m.kind = kind;
+  }
 }));
+$('btn-balloon-sure').addEventListener('click', () => editMark((m) => { delete m.row.uncertain; }));
 $('sel-balloon-type').addEventListener('change', (e) => editMark((m) => {
   const v = e.target.value;
   const text = (m.row?.text_on_drawing || '').replace(kindWords(), '').trim();
   const gdt = state.gdtKinds.some((k) => k.id === v);
   m.kind = gdt ? v : '';
-  m.row = parseDimension(gdt ? `${v.replace(/_/g, ' ')} ${text}` : text);
+  m.row = parseDimension(gdt && text ? `${v.replace(/_/g, ' ')} ${text}` : text);
+  if (gdt) Object.assign(m.row, { gdt: true, category: v.replace(/_/g, ' ') });
   if (!gdt && v) { m.row.dim_type = v; delete m.row.gdt; }
 }));
 // Changes a balloon's number everywhere: drawing, link, callout and characteristic. to = null takes it away.
@@ -957,6 +1109,7 @@ async function balloonMenu(n, x, y) {
       if (!markOf(n)) { takeOver(state.pdf.pages[state.pdfPage].balloons.find((b) => b.n === n)); await sendMarks(state.pdf.marks); }
       focusOn($('inp-balloon-text'));
     } },
+    { label: 'Read its text from a box', run: () => armBox(n) },
     { label: 'Change number', run: () => focusOn($('inp-balloon-n')) },
     '-', { label: 'Delete balloon', danger: true, run: () => deleteBalloon(n) }]);
 }
@@ -1443,7 +1596,10 @@ function clearModelView() {
 
 function clearPdfView() {
   state.pdf = null;
-  $('balloon-hint').classList.add('hidden');
+  dropBox();
+  closePick();
+  reading += 1;
+  hint('');
   $('balloon-bar').classList.add('hidden');
   state.pdfPage = 0;
   pdfUserMoved = false;

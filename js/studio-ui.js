@@ -539,7 +539,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const s = CHARS[c.kind]; const cells = s.gdt ? [s.symbol, `${c.gdt.dia ? 'Ø' : ''}${c.gdt.value || '?'}${{ M: ' Ⓜ', L: ' Ⓛ', F: ' Ⓕ', T: ' Ⓣ' }[c.gdt.mod] || ''}`, ...c.gdt.refs.filter(Boolean)] : [`${s.symbol} ${c.nominal || '?'} ${c.tolerance || ''}`.trim()];
     return cells.map((x) => `<span class="fcf-cell">${esc(x)}</span>`).join('');
   }
-  const prefillKind = () => { const p = prefill; const kind = p?.gdt?.kind || (/angle/i.test(p?.dim_type) ? 'angle' : /rad/i.test(p?.dim_type) ? 'radius' : /dia|^$/i.test(p?.dim_type ?? '') ? 'diameter' : 'distance'); return CHARS[kind] ? kind : 'diameter'; };
+  const prefillKind = (p = prefill) => { const kind = p?.gdt?.kind || (/angle/i.test(p?.dim_type) ? 'angle' : /rad/i.test(p?.dim_type) ? 'radius' : /dia|^$/i.test(p?.dim_type ?? '') ? 'diameter' : 'distance'); return CHARS[kind] ? kind : 'diameter'; };
   function prefillText() { // what the drawing or the balloon table says about the clicked balloon
     const p = prefill; const g = p?.gdt; const value = g ? `${CHARS[g.kind]?.symbol || ''} ${g.dia ? 'Ø' : ''}${g.value || ''}${g.mod ? ` (${g.mod})` : ''} ${(g.refs || []).filter(Boolean).join(' ')}` : `${p?.nominal || ''} ${p?.tolerance || ''}`;
     if (!value.trim() && !p?.text_on_drawing) return '<div class="muted-xs">Nothing could be read for it. Choose the type and type the values.</div>';
@@ -625,6 +625,17 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   function fromBalloon(extra = {}) {
     const p = prefill; const kind = document.getElementById('mp-balloonkind')?.value || prefillKind(); const g = CHARS[kind].gdt ? p?.gdt : null; const n = balloon; balloon = null;
     return createChar(kind, { ...extra, balloon: n, nominal: p?.nominal || '', tolerance: p?.tolerance || '', text: p?.text_on_drawing || '', ...(g ? { gdt: { value: g.value || '', dia: Boolean(g.dia), mod: g.mod || null, refs: g.refs || [] } } : {}) });
+  }
+  // Puts values read from the drawing into the characteristic of a balloon. False when it has none yet.
+  async function fillBalloon(n) {
+    await select(n); const c = project?.characteristics.find((x) => x.balloon === n); if (!c) return false;
+    const p = await apiJson(`/api/pdf/prefill/${n}`); const row = p.row || {}; const g = p.gdt_guess; const text = row.text_on_drawing || '';
+    if (!text) return true;
+    const mine = CHARS[c.kind];
+    if (g || row.gdt) { const kind = g && CHARS[g.kind] ? g.kind : mine.gdt ? c.kind : null; if (kind) { c.kind = kind; const v = g || {}; c.gdt = { value: v.value || (/\d*\.?\d+/.exec(row.tolerance || '') || [''])[0], dia: v.dia ?? /Ø/.test(row.tolerance), mod: v.mod || (/\(([MLFT])\)/.exec(text) || [])[1] || null, refs: v.refs || (text.match(/\b[A-H]\b(?!\))/g) || []).slice(0, 3) }; if (CHARS[kind].datum === 'none') c.gdt.refs = []; } }
+    else if (row.nominal) { if (mine.gdt) c.kind = prefillKind(row); c.nominal = row.nominal; c.tolerance = row.tolerance || ''; }
+    if (!CHARS[c.kind].two) c.features2 = [];
+    c.text = text; syncLink(c); changed(); return true;
   }
   // Ties a balloon to a feature (id), and makes its characteristic first when there is none. Without an id the user picks it next.
   async function linkBalloon(n, id) {
@@ -877,5 +888,5 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   // Everything made in these panels, as plain JSON. loadData waits for the next refresh and never writes links.
   const saveData = () => (project && projectId === modelId() ? structuredClone(project) : null);
   const loadData = (data) => { pending = data ?? null; };
-  return { click, refresh, select, menu, setBalloon, linkBalloon, features: () => (project ? project.features.map((f) => ({ id: f.id, name: f.name })) : []), saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool || (activeTab() === 'program' && strategy.tool())), resolved: () => (project ? resolveProject(project, lineOf) : null) };
+  return { click, refresh, select, menu, setBalloon, linkBalloon, fillBalloon, features: () => (project ? project.features.map((f) => ({ id: f.id, name: f.name })) : []), saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool || (activeTab() === 'program' && strategy.tool())), resolved: () => (project ? resolveProject(project, lineOf) : null) };
 }

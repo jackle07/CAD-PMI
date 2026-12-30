@@ -59,7 +59,7 @@ export function readAt(words, x, y) {
   const far = (w) => { const [a, b] = local(w, x, y); return Math.hypot(Math.max(0, -a, a - w.len), Math.max(0, -b, b - w.size * 0.75)); };
   let seed = null;
   let best = Infinity;
-  for (const w of words) { const d = far(w); if (d < best && d < Math.max(8, w.size * 1.2)) { best = d; seed = w; } }
+  for (const w of words) { const d = far(w); if (d < best && d < Math.max(8, w.size * 2.5)) { best = d; seed = w; } }
   if (!seed) return null;
   // Everything on the same line, also smaller upper and lower limits.
   const on = words.filter((w) => w.u[0] * seed.u[0] + w.u[1] * seed.u[1] > 0.99).map((w) => { const [a, b] = local(seed, w.x, w.y); return { w, a, b, end: a + w.len }; });
@@ -94,7 +94,39 @@ export function readAt(words, x, y) {
   }
   const middle = line.map((o) => [o.a, o.end]);
   const a = (Math.min(...middle.map((m) => m[0])) + Math.max(...middle.map((m) => m[1]))) / 2;
-  return { text: out.trim(), size: base.w.size, half: Math.max(...middle.map((m) => m[1])) - a, at: [seed.x + seed.u[0] * a, seed.y + seed.u[1] * a], u: seed.u };
+  return { text: out.trim(), size: base.w.size, half: Math.max(...middle.map((m) => m[1])) - a, at: [seed.x + seed.u[0] * a, seed.y + seed.u[1] * a], u: seed.u, used: line.map((o) => o.w) };
+}
+const wordMiddle = (w) => [w.x + (w.u[0] * w.len) / 2 + w.v[0] * w.size * 0.35, w.y + (w.u[1] * w.len) / 2 + w.v[1] * w.size * 0.35];
+
+// Every dimension and tolerance frame inside a box [x0, y0, x1, y1], in reading order: [{ text, row, read }].
+export function readIn(words, [x0, y0, x1, y1]) {
+  let left = words.filter((w) => { const [x, y] = wordMiddle(w); return x > x0 && x < x1 && y > y0 && y < y1; });
+  const lines = [];
+  while (left.length) {
+    const read = readAt(left, ...wordMiddle(left[0]));
+    if (!read) { left.shift(); continue; }
+    left = left.filter((w) => !read.used.includes(w));
+    lines.push(read);
+  }
+  const down = ({ at, u }) => at[1] * u[0] - at[0] * u[1];
+  lines.sort((a, b) => down(a) - down(b) || a.at[0] - b.at[0]);
+  return joinLines(lines.map((read) => ({ text: read.text, read })));
+}
+// Lines that are not a value of their own (THRU, a depth) go with the value above them.
+export function joinLines(lines) {
+  const list = [];
+  for (const l of lines) {
+    const row = parseDimension(l.text);
+    const own = row.nominal || row.gdt;
+    const last = list[list.length - 1];
+    if (!own && /^[A-Z]$/.test(l.text.trim()) && lines.length > 1) continue; // a datum letter next to it
+    if (!own && last && !last.row.gdt) {
+      last.text += ` ${l.text}`;
+      last.row = parseDimension(last.text);
+      if (l.sure === false) last.sure = false;
+    } else list.push({ ...l, row });
+  }
+  return list;
 }
 
 export const textMiddle = ({ at, u, size }) => [at[0] + u[1] * size * 0.35, at[1] - u[0] * size * 0.35];
@@ -110,13 +142,13 @@ export function textEdge(read, x, y) {
 }
 
 // A free place for a new balloon near its point.
-export function freePlace(ax, ay, r, page) {
+export function freePlace(ax, ay, step, page, r = step) {
   const { words, balloons, width, height } = page;
   let best = null;
-  for (const k of [1.9, 2.6, 3.6, 4.8]) {
+  for (const k of [...(step === r ? [] : [0]), 1.9, 2.6, 3.6, 4.8]) {
     for (let i = 0; i < 12; i++) {
       const t = (-60 - i * 30) * (Math.PI / 180);
-      const [x, y] = [ax + k * r * Math.cos(t), ay + k * r * Math.sin(t)];
+      const [x, y] = [ax + k * step * Math.cos(t), ay + k * step * Math.sin(t)];
       if (x < r * 1.2 || y < r * 1.2 || x > width - r * 1.2 || y > height - r * 1.2) continue;
       let bad = k + i * 0.05;
       for (const w of words) {
@@ -127,7 +159,7 @@ export function freePlace(ax, ay, r, page) {
       if (!best || bad < best[0]) best = [bad, x, y];
     }
   }
-  return best ? [best[1], best[2]] : [ax, ay];
+  return best ? [best[1], best[2], best[0]] : [ax, ay, 99];
 }
 
 // Writes the balloons into a copy of the drawing. covers: white spots over printed balloons. toPdf(page, x, y) gives the point in the PDF's own units.

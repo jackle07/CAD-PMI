@@ -61,7 +61,7 @@
             <span id="pdf-page-label" class="muted-xs">—</span>
             <button id="btn-pdf-next" class="btn btn-xs" title="Next page">▶</button>
             <button id="btn-pdf-fit" class="btn btn-xs" title="Fit drawing">Fit</button>
-            <button id="btn-balloon" class="btn btn-xs" title="Right-click a dimension on the drawing to add a balloon">+ Balloon</button>
+            <button id="btn-balloon" class="btn btn-xs" title="Drag a box around a dimension or tolerance frame to read it into a new balloon. Dragging with the right mouse button does the same.">▭ Select area</button>
             <span class="btn-set">
             <select id="sel-balloon-color" class="select select-xs" title="Color of all balloons" aria-label="Color of all balloons"></select>
             <button id="btn-balloon-smaller" class="btn btn-xs" title="Make all balloons smaller" aria-label="Make all balloons smaller">◯−</button>
@@ -74,14 +74,17 @@
           </div>
         </div>
         <div id="pdf-viewport" class="pdf-viewport">
-          <div id="balloon-hint" class="balloon-hint hidden">Right-click a dimension or tolerance on the drawing and choose Add balloon here.</div>
+          <div id="balloon-hint" class="balloon-hint hidden" role="status"></div>
+          <form id="area-pick" class="balloon-bar area-pick hidden"></form>
           <form id="balloon-bar" class="balloon-bar hidden">
             <label>Balloon <input id="inp-balloon-n" class="input input-xs" type="number" min="1" max="9999" step="1" /></label>
             <label class="balloon-own">Type <select id="sel-balloon-type" class="select"></select></label>
             <label class="balloon-own balloon-text">Text on the drawing <input id="inp-balloon-text" class="input" placeholder="Ø9 +0.2/0" autocomplete="off" /></label>
+            <button id="btn-balloon-read" class="btn btn-xs" type="button" title="Drag a box around the text on the drawing">Read from a box</button>
             <button id="btn-balloon-delete" class="btn btn-xs btn-danger" type="button">Delete balloon</button>
             <button id="btn-balloon-close" class="btn btn-xs" type="button" aria-label="Close">✕</button>
             <span id="balloon-note" class="muted-xs"></span>
+            <button id="btn-balloon-sure" class="btn btn-xs hidden" type="button">It is right</button>
           </form>
           <div id="pdf-empty" class="empty-state">
             <div class="empty-icon">📄</div>

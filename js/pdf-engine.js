@@ -142,6 +142,25 @@ export class PdfDrawing {
     return url;
   }
 
+  // A picture of a part [x0, y0, x1, y1] of a page, for reading text that is not stored as text. k: pixels per picture unit.
+  async area(p, [x0, y0, x1, y1], k = 5) {
+    const page = await this.doc.getPage(p + 1);
+    const s = Math.min(k, Math.sqrt(12e6 / ((x1 - x0) * (y1 - y0))));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil((x1 - x0) * s);
+    canvas.height = Math.ceil((y1 - y0) * s);
+    const viewport = page.getViewport({ scale: this.scale * s, offsetX: -x0 * s, offsetY: -y0 * s });
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    await page.render({ canvas, canvasContext: ctx, viewport, background: '#fff' }).promise;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#fff';
+    for (const b of this.pages[p].balloons) { // a balloon is not part of the text
+      if (!b.circled) continue;
+      ctx.beginPath(); ctx.arc((b.cx - x0) * s, (b.cy - y0) * s, b.r * 1.1 * s, 0, 7); ctx.fill();
+    }
+    return { canvas, k: s };
+  }
+
   // Printed numbers that count as balloons. On a drawing without circles, plain numbers are dimensions and not
   // balloons, unless they run 1, 2, 3... or the drawing was too dense to look for circles.
   printed() {
