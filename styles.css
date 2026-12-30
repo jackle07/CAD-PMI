@@ -477,3 +477,5 @@ body.arranging { user-select: none; } body.arranging .pane > :not(.pane-header):
 .row-tools { display: none; gap: 4px; flex: none; } .mp-row:hover .row-tools, .mp-feature.on .row-tools, .mp-row:focus-within .row-tools { display: flex; }
 .new-box .mp-tools .btn { white-space: normal; text-align: left; max-width: 100%; }
 #btn-balloon.active, #btn-balloon-read.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.path-over canvas { cursor: grab !important; } .path-drag canvas { cursor: grabbing !important; } .drag-tag { position: absolute; z-index: 7; pointer-events: none; white-space: nowrap; padding: 3px 8px; border-radius: 5px; background: rgba(13,17,23,.92); border: 1px solid #facc15; font-size: 12px; font-variant-numeric: tabular-nums; } .drag-tag.hidden { display: none; }
+[data-st=at] { min-width: 0; flex: 1; } #st-at { white-space: nowrap; }
