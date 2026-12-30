@@ -574,7 +574,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const strategy = createStrategy({
     scene, camera, renderer, state, esc, field, button, draw, clear, drawOn, toast, pick, info, mesh, modelSize, groupFor, shapeOf, pathsOf, addPath, options,
     project: () => project, active: () => activeTab() === 'program' && Boolean(project && modelId()), icon: (t) => ICON[t], frame: () => tryFrame(project).frame, planOptions: () => ({ ...options(), explicit: true, meshTol: MESH_TOL[quality()] || 0.3 }),
-    render: () => render(), changed: () => changed(), scrollTop: () => { panel.program.scrollTop = 0; }, setQuery: (q) => { measureQuery = q; render(); },
+    render: () => render(), renderNow: () => { const was = pressing; pressing = false; render(); pressing = was; }, changed: () => changed(), scrollTop: () => { panel.program.scrollTop = 0; }, setQuery: (q) => { measureQuery = q; render(); },
     makeFace: (fid) => makeFrom(splitFeatures([fid], info)[0]),
     pathMoved: (f, p) => { // a circle or line feature is where its path is
       if (f.type === 'circle' && p.type === 'circle') f.at.s = p.s; else if (f.type === 'line' && p.type === 'curve') { [f.at.a] = p.pts; f.at.b = p.pts[p.pts.length - 1]; } else { changed(); return; }
