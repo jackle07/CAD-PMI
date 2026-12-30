@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initMeasureUi } from './js/measure-ui.js';
 import { downloadCsv, downloadStep, pageUrl, samplePaths } from './js/browser-api.js';
+import { createPmiView } from './js/pmi-view.js';
 
 // ------------------------------------------------------------------ App State
 const state = {
@@ -415,22 +416,26 @@ async function loadMeshBinary() {
     `${meta.cached ? 'cached' : `meshed in ${meta.timings?.total_s || '?'}s`} · ${dt}s`;
 }
 
+// view: a name, or { n, up, target, width, height } to frame a PMI view.
 function fitModel(view = 'iso') {
   if (!state.meshObj) return;
   const sphere = state.meshObj.geometry.boundingSphere;
-  const c = sphere.center.clone();
+  const c = view.target ? new THREE.Vector3(...view.target) : sphere.center.clone();
   const r = Math.max(sphere.radius, 1);
   const vFov = THREE.MathUtils.degToRad(camera.fov);
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(camera.aspect, 0.2));
   const minFov = Math.min(vFov, hFov);
-  const dist = (r / Math.sin(minFov / 2)) * 1.18;
+  const dist = view.target // room for the part and its callouts, plus the depth in front of the target
+    ? Math.max(view.height / 2 / Math.tan(vFov / 2), view.width / 2 / Math.tan(hFov / 2)) * 1.08 + Math.max(0, view.near - c.dot(new THREE.Vector3(...view.n)))
+    : (r / Math.sin(minFov / 2)) * 1.18;
   const dirs = {
     iso: new THREE.Vector3(1, 0.75, 1).normalize(),
     front: new THREE.Vector3(0, 0, 1),
     top: new THREE.Vector3(0, 1, 0.001).normalize(),
     right: new THREE.Vector3(1, 0, 0),
   };
-  const d = dirs[view] || dirs.iso;
+  const d = view.n ? new THREE.Vector3(...view.n) : dirs[view] || dirs.iso;
+  if (view.n && Math.abs(d.y) > 0.9999) d.addScaledVector(new THREE.Vector3(...view.up), -0.001).normalize();
   camera.near = Math.max(r * 0.001, 0.01);
   camera.far = r * 80;
   cancelCameraAnim();
@@ -511,16 +516,27 @@ function zoomToFaces(faceIds, instant = false) {
   }
 }
 
-function pickFaceAt(clientX, clientY) {
-  if (!state.meshObj) return 0;
+function hitAt(clientX, clientY) {
+  if (!state.meshObj) return null;
   const rect = renderer.domElement.getBoundingClientRect();
   mouseNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   mouseNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(mouseNdc, camera);
   const hits = raycaster.intersectObject(state.meshObj, false);
-  if (!hits.length) return 0;
-  return lookupFaceByTriIndex(hits[0].faceIndex);
+  if (!hits.length) return null;
+  return { face: lookupFaceByTriIndex(hits[0].faceIndex), point: hits[0].point.toArray() };
 }
+const pickFaceAt = (x, y) => hitAt(x, y)?.face || 0;
+
+// PMI callouts on the model. Created here so that it sees clicks before the face picking below.
+const pmiView = createPmiView({
+  state, scene, camera, controls, dom: renderer.domElement, $, hitAt, toast,
+  fetchFaces: async (ids) => (await apiJson('/api/model/faces', { method: 'POST', body: JSON.stringify({ ids }) })).faces,
+  save: (pmi) => apiJson('/api/project/pmi', { method: 'POST', body: JSON.stringify(pmi) }).catch((e) => toast(e.message, 'err')),
+  onSelect: (key) => { if (key[0] === 'b') { switchTab('callout'); selectBalloon(Number(key.slice(1)), true, false); } else switchTab('datums'); },
+  flyTo: (v) => fitModel(v),
+  busy: () => measureUi.drawing(), // clicks belong to the measuring path being drawn
+});
 
 let pointerDownPos = null;
 let hoverTimer = null;
@@ -557,6 +573,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 
 renderer.domElement.addEventListener('pointerup', (e) => {
+  if (state.skipPick) { state.skipPick = false; pointerDownPos = null; return; }
   if (e.button !== 0 || !pointerDownPos || !state.meshObj) return;
   const dx = e.clientX - pointerDownPos[0];
   const dy = e.clientY - pointerDownPos[1];
@@ -573,7 +590,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 });
 
 document.querySelectorAll('[data-view]').forEach((btn) =>
-  btn.addEventListener('click', () => fitModel(btn.dataset.view))
+  btn.addEventListener('click', () => { fitModel(btn.dataset.view); pmiView.showView(btn.dataset.view); })
 );
 $('btn-3d-fit').addEventListener('click', () => fitModel('iso'));
 $('chk-edges').addEventListener('change', (e) => {
@@ -812,11 +829,12 @@ $('btn-clear-to').addEventListener('click', () => {
   renderPickedChips();
 });
 
-async function selectBalloon(n, center = false) {
+async function selectBalloon(n, center = false, zoom = true) {
   state.curBalloon = n;
   measureUi.select(n);
   $('cur-balloon-badge').textContent = `#${n}`;
   $('inp-go-balloon').value = n;
+  pmiView.select(`b${n}`);
   state.coaxHighlight.clear();
   $('coax-list').classList.add('hidden');
   $('btn-add-coax-match').classList.add('hidden');
@@ -888,7 +906,7 @@ async function selectBalloon(n, center = false) {
   renderPickedChips();
   repaintAllFaces();
   renderPdfOverlays();
-  if (existing && (state.picked.size || state.pickedTo.size)) {
+  if (zoom && existing && (state.picked.size || state.pickedTo.size)) {
     zoomToFaces([...state.picked, ...state.pickedTo]);
   }
 }
@@ -1031,6 +1049,7 @@ function applyProject(proj) {
   renderDatumsList();
   renderValidationList();
   renderPdfOverlays();
+  pmiView.refresh(proj.pmi).catch((e) => toast(e.message, 'err'));
   measureUi.refresh();
 }
 
@@ -1153,6 +1172,7 @@ function resetClientWorkspace() {
   state.hoverFace = 0;
   state.coaxFaces = [];
   state.coaxHighlight.clear();
+  pmiView.refresh({});
   $('cad-empty').classList.remove('hidden');
   $('hud-hover').classList.add('hidden');
   $('hud-meta').classList.add('hidden');
@@ -1433,10 +1453,10 @@ $('btn-export-ap242').addEventListener('click', async () => {
     const { job_id } = await apiJson('/api/project/export/ap242', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ only_reviewed: false }),
+      body: JSON.stringify({ only_reviewed: false, pmi: pmiView.exportData() }),
     });
     const res = await pollJob(job_id, 'Exporting AP242 STEP');
-    toast(`Exported ${res.size_dimensions} dims, ${res.datums} datums, ${res.gdt_frames} GD&T (${res.size_mb} MB)`, 'ok');
+    toast(`Exported ${res.size_dimensions} dims, ${res.datums} datums, ${res.gdt_frames} GD&T, ${res.callouts} visible callouts, ${res.views} views (${res.size_mb} MB)`, 'ok');
     res.notes.forEach((n) => toast(n, 'err'));
     downloadStep();
   } catch (e) {

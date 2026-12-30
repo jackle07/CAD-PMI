@@ -21,7 +21,7 @@ const realFetch = window.fetch.bind(window);
 
 const S = {
   steps: new Map(), pdfs: new Map(), csvs: new Map(), jobs: new Map(), meshes: new Map(),
-  model: null, pdf: null, key: null, links: {}, datums: {}, prefill: {}, lastExport: null,
+  model: null, pdf: null, key: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null,
 };
 S.steps.set(`${SAMPLE}.stp`, { name: `${SAMPLE}.stp`, sample: true, size: 0 });
 S.pdfs.set(`${SAMPLE}.pdf`, { name: `${SAMPLE}.pdf`, sample: true, size: 0 });
@@ -80,22 +80,22 @@ const storeKey = (key) => `cad-pmi-links:${key}`;
 function readSaved(entry) {
   try {
     const raw = localStorage.getItem(storeKey(entry.key));
-    if (raw) { const p = JSON.parse(raw); return { links: p.links || {}, datums: p.datums || {} }; }
+    if (raw) { const p = JSON.parse(raw); return { links: p.links || {}, datums: p.datums || {}, pmi: p.pmi || {} }; }
   } catch { /* unreadable storage: start clean */ }
-  return entry.sample ? structuredClone(SAMPLE_PROJECT) : { links: {}, datums: {} };
+  return entry.sample ? { ...structuredClone(SAMPLE_PROJECT), pmi: {} } : { links: {}, datums: {}, pmi: {} };
 }
 function save() {
   S.lastExport = null;
   if (!S.key) return;
   try {
-    localStorage.setItem(storeKey(S.key), JSON.stringify({ links: S.links, datums: S.datums }));
+    localStorage.setItem(storeKey(S.key), JSON.stringify({ links: S.links, datums: S.datums, pmi: S.pmi }));
   } catch { fail(507, 'This browser could not save your links. Export a CSV before you close the page.'); }
 }
 const faceMap = () => (S.model ? S.model.meta.faces : null);
 function project() {
   const links = {};
   for (const [n, L] of Object.entries(S.links)) links[n] = { ...L, summary: calloutText(L) };
-  return { links, datums: S.datums, prefill_count: Object.keys(S.prefill).length,
+  return { links, datums: S.datums, pmi: S.pmi, prefill_count: Object.keys(S.prefill).length,
     validation: validateLinks(S.links, S.datums, faceMap()), last_export: null };
 }
 
@@ -152,12 +152,12 @@ function keepUpload(body, kind) {
   if (!file || !exts.some((x) => file.name.toLowerCase().endsWith(x))) fail(400, `Only ${exts.join(' / ')} files are accepted.`);
   return { file, store };
 }
-async function exportStep(tick) {
+async function exportStep(pmi, tick) {
   const { entry } = S.model;
   const base = entry.name.replace(/\.[^.]+$/, '').replace(/(_PMI)+$/, '');
-  const res = await engine({ cmd: 'export', key: entry.key, file: await stepFile(entry), links: S.links, datums: S.datums, faceIds: S.model.faceIds }, tick);
+  const res = await engine({ cmd: 'export', key: entry.key, file: await stepFile(entry), links: S.links, datums: S.datums, faceIds: S.model.faceIds, pmi }, tick);
   S.lastExport = { name: `${base}_PMI.stp`, blob: res.blob };
-  return { size_dimensions: res.counts.dims, datums: res.counts.datums, gdt_frames: res.counts.gdt,
+  return { size_dimensions: res.counts.dims, datums: res.counts.datums, gdt_frames: res.counts.gdt, callouts: res.counts.callouts || 0, views: res.counts.views || 0,
     size_mb: (res.blob.size / 1e6).toFixed(2), notes: res.notes };
 }
 const ids = (a) => [...new Set((a || []).map(Number))].sort((x, y) => x - y);
@@ -174,6 +174,7 @@ const routes = [
   }],
   ['GET', /^\/api\/jobs\/(\w+)$/, ([id]) => S.jobs.get(id) || fail(404, 'Job not found')],
   ['GET', /^\/api\/model\/face\/(\d+)$/, ([f]) => ({ face_id: Number(f), ...(faceMap()?.[f] || { type: 'unknown', description: `face #${f}` }) })],
+  ['POST', /^\/api\/model\/faces$/, (_, b) => ({ faces: Object.fromEntries(b.ids.filter((i) => faceMap()?.[i]).map((i) => [i, faceMap()[i]])) })],
   ['POST', /^\/api\/model\/coaxial$/, (_, b) => {
     const faces = S.model ? coaxialFaces(faceMap(), b.seed_face_id, b.nominal, b.is_radius) : fail(404, 'No STEP model loaded');
     return { seed_face_id: b.seed_face_id, count: faces.length, faces };
@@ -188,7 +189,7 @@ const routes = [
   ['GET', /^\/api\/pdf\/prefill\/(\d+)$/, ([n]) => (S.prefill[n] ? { found: true, row: S.prefill[n], gdt_guess: guessGdt(S.prefill[n]) } : { found: false })],
   ['POST', /^\/api\/project\/reset$/, () => {
     if (S.pdf) S.pdf.close();
-    Object.assign(S, { model: null, pdf: null, key: null, links: {}, datums: {}, prefill: {}, lastExport: null });
+    Object.assign(S, { model: null, pdf: null, key: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null });
     return { ok: true, project: project() };
   }],
   ['GET', /^\/api\/project$/, project],
@@ -215,7 +216,8 @@ const routes = [
     return project();
   }],
   ['DELETE', /^\/api\/project\/datum\/([A-H])$/, ([l]) => { delete S.datums[l]; save(); return project(); }],
-  ['POST', /^\/api\/project\/export\/ap242$/, () => (S.model ? startJob(exportStep) : fail(400, 'Load a STEP model first.'))],
+  ['POST', /^\/api\/project\/pmi$/, (_, b) => { S.pmi = { items: b.items || {}, views: b.views || [], size: b.size || 1 }; save(); return { ok: true }; }],
+  ['POST', /^\/api\/project\/export\/ap242$/, (_, b) => (S.model ? startJob((tick) => exportStep(b?.pmi, tick)) : fail(400, 'Load a STEP model first.'))],
 ];
 
 window.fetch = async (input, opts = {}) => {

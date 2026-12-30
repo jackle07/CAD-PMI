@@ -345,5 +345,5 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   });
   new MutationObserver(() => { if (!root.classList.contains('active')) stop(); render(); }).observe(root, { attributes: true, attributeFilter: ['class'] });
 
-  return { click, refresh: () => { plan = null; stop(); render(); }, select: (n) => { if (state.links[n]) target = `b:${n}`; if (!tool) render(); } };
+  return { click, refresh: () => { plan = null; stop(); render(); }, drawing: () => Boolean(tool) && root.classList.contains('active'), select: (n) => { if (state.links[n]) target = `b:${n}`; if (!tool) render(); } };
 }

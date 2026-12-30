@@ -1,0 +1,294 @@
+// Shows the PMI callouts on the 3D model: drawing, selecting, moving, leader lines and PMI views.
+import * as THREE from 'three';
+import { LineMaterial } from '../vendor/LineMaterial.js';
+import { LineSegments2 } from '../vendor/LineSegments2.js';
+import { LineSegmentsGeometry } from '../vendor/LineSegmentsGeometry.js';
+import { allViews, buildCallouts, pmiViews, to2d, to3d } from './pmi-layout.js';
+
+const COLOR = 0x38bdf8;
+const PICKED = 0xfbbf24;
+const emptyPmi = () => ({ items: {}, views: [], size: 1 });
+
+// Reads face corners, triangles and normals from the displayed mesh.
+function meshGeometry(state) {
+  const g = state.meshObj.geometry;
+  const pos = g.getAttribute('position').array;
+  const idx = g.getIndex()?.array;
+  const box = g.boundingBox;
+  const tri = new Map((state.triRanges || []).map((r) => [r.fid, r]));
+  const at = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+  const cache = new Map();
+  const verts = (id) => {
+    if (!cache.has(id)) {
+      const all = (state.faceVertexRanges.get(id) || []).flatMap(([s, n]) => Array.from({ length: n }, (_, k) => at(s + k)));
+      cache.set(id, all);
+    }
+    return cache.get(id);
+  };
+  return {
+    min: box.min.toArray(), max: box.max.toArray(), diag: box.min.distanceTo(box.max) || 1, verts,
+    tris(id) {
+      const r = tri.get(id);
+      const out = [];
+      if (r && idx) for (let t = r.startTri; t < Math.min(r.endTri, r.startTri + 4000); t++) out.push([at(idx[t * 3]), at(idx[t * 3 + 1]), at(idx[t * 3 + 2])]);
+      return out;
+    },
+    normal(id) {
+      const f = state.pmiFaces[id];
+      return f && f.type === 'plane' ? [f.ax, f.ay, f.az] : null;
+    },
+  };
+}
+
+export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, fetchFaces, save, toast, onSelect, flyTo, busy }) {
+  let pmi = emptyPmi();
+  let geom = null;
+  let geomFor = null;
+  let callouts = [];
+  let views = [];
+  let active = 'all'; // 'all' or a view id
+  let picked = null; // callout key
+  let mode = null; // 'place' or 'add' while waiting for a click on a face
+  let drag = null;
+  const group = new THREE.Group();
+  scene.add(group);
+
+  function clearGroup() {
+    for (const o of [...group.children]) { group.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  }
+
+  function draw() {
+    clearGroup();
+    const on = $('chk-pmi').checked;
+    const view = views.find((v) => v.id === active);
+    const shown = on ? callouts.filter((c) => !c.hidden && (!view || view.items.includes(c.key))) : [];
+    for (const isPicked of [false, true]) {
+      const list = shown.filter((c) => (c.key === picked) === isPicked);
+      if (!list.length) continue;
+      const seg = [];
+      const tri = [];
+      for (const c of list) {
+        for (const l of c.lines) for (let i = 1; i < l.length; i++) seg.push(...to3d(c.frame, c.depth, l[i - 1]), ...to3d(c.frame, c.depth, l[i]));
+        for (const t of c.tris) for (const p of t) tri.push(...to3d(c.frame, c.depth, p));
+      }
+      const color = isPicked ? PICKED : COLOR;
+      const lg = new LineSegmentsGeometry().setPositions(seg);
+      const tg = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
+      // Solid where visible, faint where the part is in front.
+      for (const hiddenPass of [true, false]) {
+        const opt = { color, transparent: true, opacity: hiddenPass ? 0.28 : 1, depthTest: !hiddenPass, depthWrite: false, toneMapped: false };
+        const line = new LineSegments2(hiddenPass ? lg.clone() : lg, new LineMaterial({ ...opt, linewidth: isPicked ? 2 : 1.5 }));
+        const fill = new THREE.Mesh(hiddenPass ? tg.clone() : tg, new THREE.MeshBasicMaterial({ ...opt, side: THREE.DoubleSide }));
+        line.renderOrder = fill.renderOrder = hiddenPass ? 5 : 6;
+        line.frustumCulled = fill.frustumCulled = false;
+        group.add(line, fill);
+      }
+    }
+  }
+
+  function renderBar() {
+    const bar = $('pmi-views');
+    bar.replaceChildren();
+    const button = (id, label, title) => {
+      const b = document.createElement('button');
+      b.className = `btn btn-xs${active === id ? ' active' : ''}`;
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener('click', () => show(id));
+      bar.append(b);
+    };
+    button('all', `All ${callouts.filter((c) => !c.hidden).length}`, 'Show every callout');
+    for (const v of views) button(v.id, `${v.name} ${v.items.length}`, `Turn to this view and show its ${v.items.length} callout(s)`);
+    $('pmi-bar').classList.toggle('hidden', !state.meshObj);
+    $('btn-pmi-del-view').classList.toggle('hidden', !(pmi.views || []).some((v) => v.id === active));
+    const hidden = callouts.filter((c) => c.hidden).length;
+    $('btn-pmi-unhide').classList.toggle('hidden', !hidden);
+    $('btn-pmi-unhide').textContent = `Show ${hidden} hidden`;
+
+    const c = callouts.find((x) => x.key === picked);
+    $('pmi-edit').classList.toggle('hidden', !c || !$('chk-pmi').checked);
+    if (!c) return;
+    $('pmi-edit-name').textContent = c.name;
+    const sel = $('sel-pmi-view');
+    sel.replaceChildren(...allViews(pmi).map((v) => new Option(v.name, v.id, false, v.id === c.view)));
+    $('pmi-hint').textContent = mode ? 'Click a face in the 3D view' : 'Drag the callout to move it';
+    $('btn-pmi-place').classList.toggle('active', mode === 'place');
+    $('btn-pmi-add').classList.toggle('active', mode === 'add');
+  }
+
+  function layout() {
+    if (!geom) { callouts = []; views = []; } else {
+      callouts = buildCallouts({ links: state.links, datums: state.datums, faces: state.pmiFaces, geom, pmi });
+      views = pmiViews(callouts, pmi, geom);
+    }
+    if (active !== 'all' && !views.some((v) => v.id === active)) active = 'all';
+    if (picked && !callouts.some((c) => c.key === picked)) picked = null;
+  }
+  function redraw() { layout(); draw(); renderBar(); }
+
+  // Call after links, datums or the model change.
+  async function refresh(saved) {
+    if (saved) pmi = { ...emptyPmi(), ...structuredClone(saved) };
+    const ids = new Set([...Object.values(state.links), ...Object.values(state.datums)].flatMap((l) => [...(l.faces || []), ...(l.faces2 || [])]));
+    const mesh = state.meshObj;
+    if (!mesh) { geom = null; geomFor = null; state.pmiFaces = {}; redraw(); return; }
+    if (geomFor !== mesh) { state.pmiFaces = {}; geom = null; }
+    const missing = [...ids].filter((i) => !state.pmiFaces[i]);
+    const got = missing.length ? await fetchFaces(missing) : {};
+    if (state.meshObj !== mesh) return; // another model was opened meanwhile
+    Object.assign(state.pmiFaces, got);
+    if (geomFor !== mesh) { geom = meshGeometry(state); geomFor = mesh; }
+    redraw();
+  }
+
+  function show(id) {
+    active = id;
+    const v = views.find((x) => x.id === id);
+    if (v) flyTo(v);
+    if (v && picked && !v.items.includes(picked)) picked = null;
+    draw();
+    renderBar();
+  }
+
+  const item = (key) => (pmi.items[key] ||= {});
+  function commit() { redraw(); save(pmi); }
+
+  function pointOnPlane(e, frame, depth) {
+    const r = dom.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(...frame.n), -depth), new THREE.Vector3());
+    return p && { uv: to2d(frame, p.toArray()), dist: p.distanceTo(camera.position) };
+  }
+
+  function calloutAt(e) {
+    if (!$('chk-pmi').checked || busy()) return null;
+    const view = views.find((v) => v.id === active);
+    let best = null;
+    for (const c of callouts) {
+      if (c.hidden || (view && !view.items.includes(c.key))) continue;
+      const hit = pointOnPlane(e, c.frame, c.depth);
+      if (!hit) continue;
+      const [x, y] = hit.uv;
+      if (x < c.box[0] || x > c.box[2] || y < c.box[1] || y > c.box[3]) continue;
+      if (!best || hit.dist < best.dist) best = { c, uv: hit.uv, dist: hit.dist };
+    }
+    return best;
+  }
+
+  // These run before the camera controls and the face picking. Handled events stop here.
+  dom.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (mode) { drag = { wait: [e.clientX, e.clientY] }; return; }
+    const hit = calloutAt(e);
+    if (!hit) return;
+    e.stopImmediatePropagation();
+    dom.setPointerCapture(e.pointerId);
+    controls.enabled = false;
+    drag = { key: hit.c.key, frame: hit.c.frame, depth: hit.c.depth, from: hit.uv, at: hit.c.at, moved: false, start: [e.clientX, e.clientY] };
+  }, true);
+
+  dom.addEventListener('pointermove', (e) => {
+    if (drag?.key) {
+      e.stopImmediatePropagation();
+      if (!drag.moved && Math.hypot(e.clientX - drag.start[0], e.clientY - drag.start[1]) < 4) return;
+      const p = pointOnPlane(e, drag.frame, drag.depth);
+      if (!p) return;
+      drag.moved = true;
+      picked = drag.key;
+      item(drag.key).text = [drag.at[0] + p.uv[0] - drag.from[0], drag.at[1] + p.uv[1] - drag.from[1]];
+      layout();
+      draw();
+    } else if (!e.buttons && !busy()) dom.style.cursor = mode ? 'crosshair' : calloutAt(e) ? 'move' : '';
+  }, true);
+
+  const release = (e) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (d.wait) {
+      if (e.type === 'pointercancel' || Math.hypot(e.clientX - d.wait[0], e.clientY - d.wait[1]) > 4) return; // the view was turned
+      const hit = hitAt(e.clientX, e.clientY);
+      state.skipPick = true; // the camera controls still need this event, the face picking must not act on it
+      if (!hit) return;
+      const c = callouts.find((x) => x.key === picked);
+      if (!c) { mode = null; return; }
+      const link = picked[0] === 'd' ? state.datums[picked.slice(1)] : state.links[picked.slice(1)];
+      if (![...(link.faces || []), ...(link.faces2 || [])].includes(hit.face)) { toast('That face is not linked to this callout. Click one of its faces.', 'err'); return; }
+      const points = mode === 'add' ? [...c.leaders] : [];
+      item(picked).leaders = [...points, hit.point];
+      item(picked).text ||= c.at;
+      mode = null;
+      commit();
+      return;
+    }
+    e.stopImmediatePropagation();
+    controls.enabled = true;
+    if (d.moved) commit();
+    else {
+      picked = d.key;
+      draw();
+      renderBar();
+      onSelect(d.key);
+    }
+  };
+  dom.addEventListener('pointerup', release, true);
+  dom.addEventListener('pointercancel', release, true);
+
+  const setMode = (m) => { mode = mode === m ? null : m; renderBar(); };
+  $('btn-pmi-place').addEventListener('click', () => setMode('place'));
+  $('btn-pmi-add').addEventListener('click', () => setMode('add'));
+  $('btn-pmi-reset').addEventListener('click', () => { delete pmi.items[picked]; mode = null; commit(); });
+  $('btn-pmi-hide').addEventListener('click', () => { item(picked).hidden = true; picked = null; commit(); });
+  $('btn-pmi-unhide').addEventListener('click', () => { Object.values(pmi.items).forEach((i) => delete i.hidden); commit(); });
+  $('sel-pmi-view').addEventListener('change', (e) => {
+    const it = item(picked);
+    it.view = e.target.value;
+    delete it.text; // positions belong to the old view's plane
+    active = it.view;
+    commit();
+    show(it.view);
+  });
+  $('chk-pmi').addEventListener('change', () => { mode = null; draw(); renderBar(); });
+  const scale = (k) => { pmi.size = Math.min(4, Math.max(0.3, (pmi.size || 1) * k)); commit(); };
+  $('btn-pmi-smaller').addEventListener('click', () => scale(1 / 1.2));
+  $('btn-pmi-larger').addEventListener('click', () => scale(1.2));
+
+  $('btn-pmi-save-view').addEventListener('click', () => {
+    if (!geom) return;
+    $('pmi-view-form').classList.remove('hidden');
+    $('inp-pmi-view').value = `View ${pmi.views.length + 1}`;
+    $('inp-pmi-view').select();
+  });
+  $('pmi-view-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('inp-pmi-view').value.trim().slice(0, 40);
+    if (!name) return;
+    const round = (v) => v.toArray().map((x) => Number(x.toFixed(9)));
+    const n = camera.position.clone().sub(controls.target).normalize();
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    up.addScaledVector(n, -up.dot(n)).normalize();
+    const now = views.find((v) => v.id === active);
+    const id = `v${Date.now().toString(36)}`;
+    pmi.views.push({ id, name, n: round(n), up: round(up), items: (now ? now.items : callouts.filter((c) => !c.hidden).map((c) => c.key)) });
+    $('pmi-view-form').classList.add('hidden');
+    active = id;
+    commit();
+  });
+  $('btn-pmi-view-cancel').addEventListener('click', () => $('pmi-view-form').classList.add('hidden'));
+  $('btn-pmi-del-view').addEventListener('click', () => {
+    pmi.views = pmi.views.filter((v) => v.id !== active);
+    for (const it of Object.values(pmi.items)) if (it.view === active) { delete it.view; delete it.text; }
+    active = 'all';
+    commit();
+  });
+
+  return {
+    refresh,
+    showView(id) { if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
+    select(key) { picked = callouts.some((c) => c.key === key) ? key : null; mode = null; draw(); renderBar(); },
+    // What the AP242 export needs, as plain data.
+    exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views }),
+    debug: () => ({ callouts, views, pmi }),
+  };
+}

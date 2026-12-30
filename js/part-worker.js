@@ -1,6 +1,6 @@
 // Reads and meshes one small piece of a large STEP file at a time. Started by engine-worker.js.
-import initOpenCascade from '../vendor/opencascade/opencascade.full.js';
 import { CadEngine, errorText } from './cad-engine.js';
+import { startLeanEngine } from './lean-engine.js';
 
 let engine = null;
 let oc = null;
@@ -8,10 +8,7 @@ let oc = null;
 self.onmessage = async ({ data }) => {
   try {
     if (data.module) {
-      oc = await initOpenCascade({
-        instantiateWasm: (imports, done) => { WebAssembly.instantiate(data.module, imports).then(done); return {}; },
-        print: () => {}, printErr: () => {},
-      });
+      oc = await startLeanEngine(data.module);
       engine = new CadEngine(oc);
       self.postMessage({ ready: true });
       return;

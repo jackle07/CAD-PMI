@@ -55,7 +55,7 @@ async function loadPieces(splitter, quality, report) {
   const size = splitter.bytes.length;
   const memory = navigator.deviceMemory || 8;
   const cores = navigator.hardwareConcurrency || 4;
-  const n = Math.max(1, Math.min(Math.ceil(size / 1.5e6), cores - 1, memory >= 8 ? 4 : 2));
+  const n = Math.max(1, Math.min(Math.ceil(size / 1.5e6), cores - 1, memory >= 8 ? 3 : 2));
 
   await new Promise((resolve, reject) => {
     const workers = new Set();
@@ -115,7 +115,7 @@ async function loadPieces(splitter, quality, report) {
 }
 
 self.onmessage = async ({ data }) => {
-  const { id, cmd, key, file, quality, links, datums, faceIds } = data;
+  const { id, cmd, key, file, quality, links, datums, faceIds, pmi } = data;
   const report = (pct, message) => self.postMessage({ id, pct, message });
   try {
     if (file.size > MAX_BYTES) throw new Error(`This file is ${(file.size / 1e9).toFixed(1)} GB. The web version can open STEP files up to 1.5 GB; use the laptop app for this one.`);
@@ -126,7 +126,7 @@ self.onmessage = async ({ data }) => {
     let splitter = null;
     try { splitter = new StepSplitter(bytes); } catch (e) { if (!(e instanceof NotSplittable)) throw e; }
     if (splitter) {
-      const result = cmd === 'load' ? await loadPieces(splitter, quality, report) : exportPmi(splitter, { links, datums, faceIds }, report);
+      const result = cmd === 'load' ? await loadPieces(splitter, quality, report) : exportPmi(splitter, { links, datums, faceIds, pmi }, report);
       self.postMessage({ id, result }, result.buf ? [result.buf] : []);
       return;
     }
@@ -138,6 +138,7 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ id, result: { buf, meta } }, [buf]);
     } else {
       const { text, notes, counts } = eng.exportAp242(links, datums, report);
+      if (pmi?.callouts?.length) notes.push('This file is an assembly, so its callouts and views are not visible in the export yet');
       self.postMessage({ id, result: { blob: new Blob([text], { type: 'application/step' }), notes, counts } });
     }
   } catch (e) {
