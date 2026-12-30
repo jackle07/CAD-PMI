@@ -23,7 +23,8 @@ const MODS = { '': 'None', M: 'Ⓜ Maximum material', L: 'Ⓛ Least material', F
 const LETTERS = [...'ABCDEFGH'];
 const COLOR = { sel: 0xfacc15, path: 0x22d3ee, built: 0xc084fc, ghost: 0xf472b6 };
 
-export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab }) {
+export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {} }) {
+  // remember: keep the project in this browser between visits. Otherwise the app saves it through saveData and loadData.
   const panel = Object.fromEntries(['features', 'chars', 'program'].map((k) => [k, document.getElementById(`tab-${k}`)]));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   let project = null; let projectId = null; let opening = null;
@@ -37,7 +38,9 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const shapes = new Map();
 
   const activeTab = () => Object.keys(panel).find((k) => panel[k].classList.contains('active')) || null;
-  const modelId = () => (state.model && state.meshObj ? `${state.model.name}:${state.model.n_faces}` : null);
+  const fileId = () => `${state.model.name}:${state.model.n_faces}`;
+  const modelId = () => (state.model && state.meshObj ? state.model.uid || fileId() : null);
+  let pending; // project data waiting for the next refresh
   const options = () => ({ ...DEFAULTS, ...project.options });
   function mesh() {
     const g = state.meshObj.geometry;
@@ -64,23 +67,25 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
 
   // ---------------------------------------------------------------- open, save, and keep the balloon links in step
   function save() {
-    try { localStorage.setItem(`cad-pmi-project:${projectId}`, JSON.stringify(project)); } catch { toast('This browser could not save the project. Use "Save project" in the Program tab to keep it.', 'err'); }
+    if (!remember) return;
+    try { localStorage.setItem(`cad-pmi-project:${fileId()}`, JSON.stringify(project)); } catch { toast('This browser could not save the project. Save it to a file to keep it.', 'err'); }
   }
   async function open() {
     const id = modelId(); if (!id || !state.triRanges) return false;
-    if (projectId !== id) {
+    if (projectId !== id || pending !== undefined) {
       projectId = id; project = newProject(); sel = []; picks = []; cur = null; plan = null; balloon = null; stop(); shapes.clear(); Object.keys(info).forEach((k) => delete info[k]);
-      try { const old = JSON.parse(localStorage.getItem(`cad-pmi-project:${id}`) || 'null'); if (old?.version === 1) project = { ...newProject(), ...old }; } catch { /* start clean */ }
+      const given = pending; pending = undefined;
+      try { const old = given !== undefined ? given : remember ? JSON.parse(localStorage.getItem(`cad-pmi-project:${fileId()}`) || 'null') : null; if (old?.version === 1) project = { ...newProject(), ...structuredClone(old) }; } catch { /* start clean */ }
     }
     const L = Object.values(state.links); const mine = project;
     await loadFaces([...project.features.flatMap((f) => f.faces || []), ...L.flatMap((x) => [...(x.faces || []), ...(x.faces2 || [])]), ...Object.values(state.datums).flatMap((d) => d.faces || [])]);
     if (mine !== project || id !== modelId()) return false;
     const first = !project.features.length;
-    if (importOld(project, minus(state.links), minus(state.datums), mesh(), info) && first) importOldPaths();
+    if (importOld(project, minus(state.links), minus(state.datums), mesh(), info) && first && remember) importOldPaths();
     save(); return true;
   }
   function importOldPaths() {
-    let old = {}; try { old = JSON.parse(localStorage.getItem(`cad-pmi-paths:${projectId}`) || '{}').paths || {}; } catch { return; }
+    let old = {}; try { old = JSON.parse(localStorage.getItem(`cad-pmi-paths:${fileId()}`) || '{}').paths || {}; } catch { return; }
     for (const [base, list] of Object.entries(old)) {
       const f = project.features.find((x) => !x.op && !x.at && `${x.type}:${x.faces.join(',')}` === base);
       if (f) for (const p of list) project.paths.push({ ...p, id: newId(project, 'P'), name: '', featureId: f.id });
@@ -107,7 +112,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (faces.length) send(async () => applyProject(await post('/api/project/datum', { letter, faces })));
     else remove(letter, `/api/project/datum/${letter}`, state.datums);
   }
-  const changed = () => { plan = null; save(); render(); };
+  const changed = () => { plan = null; save(); onChange(); render(); };
 
   // ---------------------------------------------------------------- features
   const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
@@ -387,9 +392,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
         <label class="chk-inline"><input id="mp-moves" type="checkbox" ${showMoves ? 'checked' : ''} /> Show the whole path in 3D</label>
         ${plan.notes.length ? `<details ${errs ? 'open' : ''}><summary>${plan.notes.length} thing(s) to check</summary><div class="list-stack">${plan.notes.map((n) => `<div class="list-card issue-${n.level}"><div class="list-card-sub">${n.who ? `<b>${esc(n.who)}</b>: ` : ''}${esc(n.message)}</div></div>`).join('')}</div></details>` : ''}
         <details><summary>Names in the CMM program</summary>${plan.chars.map((c) => `<div class="muted-xs"><b>${esc(names.chars.get(c))}</b>: ${esc(c.features.map((f) => names.features.get(f)).join(', '))}${c.refs?.length ? ` | ${c.refs.join(' ')}` : ''}</div>`).join('')}</details>
-        <div class="action-stack"><button data-act="dmis" class="btn btn-accent">Download CMM program (DMIS)</button><button data-act="csv" class="btn">Download names and limits (CSV)</button></div></div>`}
-      <hr class="sep" /><div class="label">Project file</div><div class="muted-xs">Features, paths and characteristics are saved in this browser. Save a file to keep or share them.</div>
-      <div class="field-row mt-sm">${button('savefile', 'Save project')}<label class="btn btn-xs">Load project<input id="mp-load" type="file" accept=".json" hidden /></label></div>`;
+        <div class="action-stack"><button data-act="dmis" class="btn btn-accent">Download CMM program (DMIS)</button><button data-act="csv" class="btn">Download names and limits (CSV)</button></div></div>`}`;
   }
   const HTML = { features: featuresHtml, chars: charsHtml, program: programHtml };
 
@@ -419,7 +422,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const defaults = (kind) => (CHARS[kind].gdt && (CHARS[kind].datum === 'required' || kind === 'position') ? Object.keys(project.datums).sort().slice(0, kind === 'position' ? 3 : 1) : []);
   function createChar(kind, extra = {}) {
     const c = newCharacteristic(project, kind, extra); if (c.gdt && !extra.gdt) c.gdt.refs = defaults(kind);
-    if (!c.gdt && !c.nominal) useCad(c); save(); syncLink(c); plan = null; openChar(c); return c;
+    if (!c.gdt && !c.nominal) useCad(c); save(); onChange(); syncLink(c); plan = null; openChar(c); return c;
   }
 
   // ---------------------------------------------------------------- actions
@@ -455,14 +458,12 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     },
     giveballoon: () => { const c = current(); c.balloon = balloon; balloon = null; syncLink(c); changed(); }, noballoon: () => { balloon = null; render(); },
     build, dmis: () => download(`${stem()}.dmi`, toDmis(plan, assignNames(plan), stem()), 'text/plain'), csv: () => download(`${stem()}_characteristics.csv`, toCsv(plan, assignNames(plan)), 'text/csv'),
-    savefile: () => download(`${stem()}.cadproject.json`, JSON.stringify({ model: projectId, project }, null, 1), 'application/json'),
   };
   function edited(el) {
     const d = el.dataset; const n = Number(el.value); const c = current();
     if (el.id === 'mp-find') { query = el.value; render(); return; }
     if (el.id === 'mp-moves') { showMoves = el.checked; redraw(); return; }
     if (el.id === 'mp-newkind') { if (el.value) createChar(el.value, balloon ? { balloon } : {}); balloon = null; return; }
-    if (el.id === 'mp-load') { loadFile(el.files[0]); return; }
     if (d.opt) { project.options[d.opt] = d.opt === 'up' ? el.value : n; changed(); return; }
     if (d.fname) { const f = featureById(project, d.fname); const v = el.value.trim(); if (v && !project.features.some((x) => x !== f && x.name === v)) f.name = v; else toast(v ? 'Another feature has that name' : 'A feature needs a name', 'err'); changed(); return; }
     if (d.datum) { const old = Object.keys(project.datums).find((l) => project.datums[l].featureId === d.datum); if (old) setDatum(old, null); if (el.value) setDatum(el.value, d.datum); changed(); return; }
@@ -489,10 +490,10 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     } else p[k] = k === 'count' ? Math.max(1, Math.min(500, Math.round(n))) : k === 'sweep' ? Math.max(1, Math.min(360, n)) : k === 'radius' ? Math.max(0.1, n) : n;
     changed();
   }
-  async function loadFile(file) {
+  async function loadFile(file) { // files from the first version's own Save project button
     try {
       const d = JSON.parse(await file.text()); if (d.project?.version !== 1 || !Array.isArray(d.project.features)) throw new Error('This is not a project file from this app');
-      if (d.model !== projectId) throw new Error(`This file belongs to another model (${String(d.model).split(':')[0]})`);
+      if (d.model !== fileId()) throw new Error(`This file belongs to another model (${String(d.model).split(':')[0]})`);
       project = { ...newProject(), ...d.project }; sel = []; cur = null; await loadFaces(project.features.flatMap((f) => f.faces || []));
       for (const [l, x] of Object.entries(project.datums)) setDatum(l, x.featureId); project.characteristics.forEach((c) => syncLink(c)); changed(); toast('Project loaded', 'ok');
     } catch (e) { toast(e.message, 'err'); }
@@ -525,5 +526,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (balloon !== n) return; if (activeTab() !== 'chars') switchTab('chars'); render(); panel.chars.scrollTop = 0;
   }
   const pathLine = (p, f) => { const g = groupFor(f); const s = g && shapeOf(g); return s ? pathPoints(p.type === 'points' ? p : { ...p, count: p.type === 'curve' ? Math.max(p.pts.length, 2) : 72 }, g, s.round).map((h) => h.p) : []; };
-  return { click, refresh, select, drawing: () => Boolean(tool), resolved: () => (project ? resolveProject(project, pathLine) : null) };
+  // Everything made in these panels, as plain JSON. loadData waits for the next refresh and never writes links.
+  const saveData = () => (project && projectId === modelId() ? structuredClone(project) : null);
+  const loadData = (data) => { pending = data ?? null; };
+  return { click, refresh, select, saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool), resolved: () => (project ? resolveProject(project, pathLine) : null) };
 }
