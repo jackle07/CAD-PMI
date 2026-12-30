@@ -433,7 +433,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const { geometry: g, error } = tryGeometry(project, f.id); if (error) return `<span class="mp-bad">${esc(error)}</span>`;
     const size = { circle: () => `Ø${fmt(g.r * 2)}`, cylinder: () => `Ø${fmt(g.r * 2)}`, sphere: () => `Ø${fmt(g.r * 2)}`, cone: () => `${fmt(g.angle)}°`, slot: () => `${fmt(g.length)} x ${fmt(g.width)}`, ellipse: () => `${fmt(2 * g.r)} x ${fmt(2 * g.r2)}`, line: () => `${fmt(len(sub(g.b, g.a)))} long`, plane: () => '' }[g.kind]?.() || '';
     const at = ['plane', 'surface', 'curve'].includes(g.kind) ? '' : ` at ${toFrame(tryFrame(project).frame, g.p).map(fmt).join(', ')}`;
-    return esc(`${size}${at}${f.op ? ` · ${OPS[f.op].label} of ${f.from.map((id) => featureById(project, id)?.name).join(', ') || 'numbers'}` : ''}`);
+    return esc(`${size}${at}${f.op ? ` · ${OPS[f.op].label}${f.from.length ? ` of ${f.from.map((id) => featureById(project, id)?.name).join(', ')}` : ''}` : ''}`);
   }
   function featureDetail(f) {
     const list = pathsOf(f.id); const letter = Object.keys(project.datums).find((l) => project.datums[l].featureId === f.id) || '';
