@@ -7,6 +7,7 @@ import { LineSegments2 } from '../vendor/LineSegments2.js';
 import { LineSegmentsGeometry } from '../vendor/LineSegmentsGeometry.js';
 import { DEFAULTS, assignNames, buildPlan, featureShape, groupOf, importOld, measuredGeometry, splitFeatures, toCsv, toDmis } from './measure-plan.js';
 import { KINDS, recognize } from './recognize.js';
+import { joinTolerance, parseToleranceStrict, splitTolerance, toFloat } from './project-core.js';
 import { FORMULA_WORDS } from './formula.js';
 import { createSystems } from './system-ui.js';
 import { sectionChain, spreadOn } from './section.js';
@@ -505,6 +506,13 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const vals = project.features.slice(0, 500).flatMap((f) => { const g = geo(f.id); return !g ? [] : [...(g.p ? ['x', 'y', 'z'] : []), ...(g.r !== undefined ? ['d'] : []), ...(g.kind === 'cone' ? ['a'] : []), ...(g.kind === 'slot' ? ['w', 'l'] : [])].map((k) => `${f.name}.${k}`); });
     return `${field(`${at} data-k="expr" placeholder="(Circle_1.x + Circle_2.x) / 2"`, c.expr || '', 'Formula', 'text')}<select class="select" data-insert="1"><option value="">Add a value to the formula...</option><optgroup label="Characteristics">${project.characteristics.filter((x) => x !== c).map((x) => `<option>${esc(charName(x))}</option>`).join('')}</optgroup><optgroup label="Features">${vals.map((v) => `<option>${esc(v)}</option>`).join('')}</optgroup></select><div class="muted-xs">Use + - * / ^ and ( ), or ${FORMULA_WORDS.join(', ')}. Angles are in degrees.</div>`;
   }
+  // Two boxes for one tolerance. While only one is typed, the text is like "+0.2/".
+  function tolFields(c) { const t = String(c.tolerance || ''); const k = t.indexOf('/'); return splitTolerance(t) || (k >= 0 ? [t.slice(0, k), t.slice(k + 1)] : ['', '']); }
+  function limitsHtml(c) {
+    const t = parseToleranceStrict(c.tolerance); const nom = toFloat(c.nominal); if (!t && c.tolerance && !c.tolerance.includes('/')) return `<div class="muted-xs">The tolerance text is "${esc(c.tolerance)}". Type the values above.</div>`;
+    if (!t || nom === null) return ''; const unit = ['angle', 'coneangle'].includes(c.kind) ? '°' : ' mm'; const d = Math.max(3, ...[c.nominal, ...splitTolerance(c.tolerance)].map((x) => (/[.,](\d+)$/.exec(String(x).trim())?.[1] || '').length)); const show = (v) => v.toFixed(Math.min(d, 6));
+    return `<div class="muted-xs mp-limits">Upper limit <b>${show(nom + t[1])}${unit}</b>, lower limit <b>${show(nom - t[0])}${unit}</b></div>`;
+  }
   function charDetail(c) {
     const spec = CHARS[c.kind]; const cad = cadValue(project, c); const g = c.gdt; const at = `data-c="1"`;
     const chips = (key, n, text) => `<div class="mp-slot ${(!spec.two || slot === n) ? 'on' : ''}" data-slot="${n}"><div class="label">${text}</div>${c[key].map((id) => `<span class="mp-chip">${esc(featureById(project, id)?.name || 'missing')}<button data-act="drop" data-key="${key}" data-id="${id}" title="Remove">✕</button></span>`).join('') || '<span class="muted-xs">Click it on the model, or choose from the list</span>'}
@@ -514,7 +522,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       ${spec.gdt ? `<div class="mp-fields">${field(`${at} data-g="value"`, g.value, 'Tolerance', 'text')}<label class="mp-field"><span>Modifier</span><select class="select" ${at} data-g="mod">${Object.entries(MODS).map(([m, t]) => `<option value="${m}" ${m === (g.mod || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
         ${['position', 'concentricity', 'coaxiality', 'perpendicularity', 'parallelism', 'angularity', 'straightness'].includes(c.kind) ? `<label class="chk-inline"><input type="checkbox" ${at} data-g="dia" ${g.dia ? 'checked' : ''} /> Ø zone</label>` : ''}
         ${spec.datum !== 'none' ? `<div class="mp-fields three">${[0, 1, 2].map((i) => `<label class="mp-field"><span>Datum ${i + 1}</span><select class="select" ${at} data-ref="${i}"><option value="">None</option>${LETTERS.map((l) => `<option value="${l}" ${g.refs[i] === l ? 'selected' : ''}>${l}${project.datums[l] ? '' : ' (not set)'}</option>`).join('')}</select></label>`).join('')}</div>` : ''}`
-    : `<div class="mp-fields">${field(`${at} data-k="nominal"`, c.nominal, 'Nominal', 'text')}${field(`${at} data-k="tolerance" placeholder="±0.2 or +0.2/-0"`, c.tolerance, 'Tolerance', 'text')}</div>${cad === null ? '' : `<div class="field-row muted-xs">CAD value ${cad.toFixed(3)} ${button('usecad', 'Use it')}</div>`}
+    : `<div class="mp-fields three tol-fields">${field(`${at} data-k="nominal"`, c.nominal, 'Nominal', 'text')}${field(`${at} data-tol="0" placeholder="+0.2"`, tolFields(c)[0], 'Upper tolerance', 'text')}${field(`${at} data-tol="1" placeholder="-0.2"`, tolFields(c)[1], 'Lower tolerance', 'text')}</div>${limitsHtml(c)}${cad === null ? '' : `<div class="field-row muted-xs">CAD value ${cad.toFixed(3)} ${button('usecad', 'Use it')}</div>`}
         ${c.kind === 'distance' ? `<label class="mp-field"><span>Measured</span><select class="select" ${at} data-k="axis">${[['auto', 'Straight between them'], ['X', 'Along X'], ['Y', 'Along Y'], ['Z', 'Along Z'], ['3D', 'Point to point']].map(([v, t]) => `<option value="${v}" ${v === c.axis ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}`}
       <div class="mp-fields">${field(`${at} data-k="name" maxlength="32" placeholder="${esc(charName({ ...c, name: '' }))}"`, c.name, 'Name in the CMM', 'text')}${field(`${at} data-k="text"`, c.text, 'Drawing text', 'text')}</div>
       <div class="field-row space-between mt-sm"><label class="chk-inline"><input type="checkbox" ${at} data-k="reviewed" ${c.reviewed ? 'checked' : ''} /> Reviewed</label><span>${button('copychar', 'Copy')} ${button('delchar', 'Delete', '', 'btn-danger')}</span></div>`;
@@ -783,6 +791,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       if (d.g) c.gdt[d.g] = d.g === 'dia' ? el.checked : el.value.trim() || (d.g === 'mod' ? null : '');
       else if (d.ref) { const r = [0, 1, 2].map((i) => c.gdt.refs[i] || ''); r[d.ref] = el.value; c.gdt.refs = [...new Set(r.filter(Boolean))]; }
       else if (d.k === 'kind') { c.kind = el.value; if (CHARS[c.kind].gdt) c.gdt ||= { value: '', dia: c.kind === 'position', mod: null, refs: defaults(c.kind) }; if (CHARS[c.kind].datum === 'none') c.gdt.refs = []; if (!CHARS[c.kind].two) c.features2 = []; else if (c.features.length > 1) { c.features2 = [c.features[1]]; c.features = [c.features[0]]; } if (CHARS[c.kind].calc) { c.expr ??= ''; c.features = []; } slot = 1; }
+      else if (d.tol) { const both = splitTolerance(el.value); const now = tolFields(c); now[d.tol] = el.value.trim(); if (now[d.tol] && !both && toFloat(now[d.tol].replace(/\s/g, '').replace(/[−–]/g, '-')) === null) toast('Type a number, like +0.2 or -0.1', 'err'); else c.tolerance = both ? joinTolerance(...both) : joinTolerance(...now); }
       else if (d.k === 'balloon') { const v = Math.round(n) > 0 ? Math.round(n) : null; if (v && project.characteristics.some((x) => x !== c && x.balloon === v)) toast(`Balloon ${v} is already on another characteristic`, 'err'); else c.balloon = v; }
       else { c[d.k] = d.k === 'reviewed' ? el.checked : el.value.trim(); if (d.k === 'expr' && !c.nominal) useCad(c); }
       if (charName(c) !== called) inFormulas(called, charName(c));

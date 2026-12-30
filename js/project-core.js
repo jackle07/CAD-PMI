@@ -35,13 +35,24 @@ export function toFloat(text) {
   return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s) ? Number(s) : null;
 }
 
-// Returns [minus, plus] in mm, or null when there is no numeric tolerance.
+// The upper and lower tolerance as signed texts, like ['+0.2', '-0.1'], or null. A tolerance is kept as one text: ±0.2, +0.2/-0.1 or +0.05/+0.02.
+export function splitTolerance(text) {
+  const t = String(text ?? '').replace(/,/g, '.').replace(/[−–]/g, '-'); const num = '(\\d+\\.?\\d*|\\.\\d+)';
+  let m = new RegExp(`(?:±|\\+\\s*/\\s*-)\\s*${num}`).exec(t);
+  if (m) return [`+${m[1]}`, `-${m[1]}`];
+  m = new RegExp(`(?:^|[^\\d.+-])([+-]?)\\s*${num}\\s*/\\s*([+-]?)\\s*${num}(?![\\d.])`).exec(t) || new RegExp(`([+-])\\s*${num}\\s+([+-])\\s*${num}(?![\\d.])`).exec(t);
+  if (!m || !(m[1] || m[3])) return null;
+  const sign = (s, v, usual) => (Number(v) === 0 ? (usual + v) : (s || usual) + v); const a = sign(m[1], m[2], '+'); const b = sign(m[3], m[4], '-');
+  return a[0] === '-' && Number(a) < Number(b) && m[3] === '+' ? [b, a] : [a, b]; // some drawings write the lower one first
+}
+export function joinTolerance(upper, lower) {
+  const clean = (t, usual) => { const s = String(t ?? '').replace(/,/g, '.').replace(/[−–]/g, '-').replace(/\s/g, ''); return !s ? '' : /^[+-]/.test(s) ? s : usual + s; };
+  const [u, l] = [clean(upper, '+'), clean(lower, '-')]; if (!u && !l) return '';
+  return u[0] === '+' && l[0] === '-' && u.slice(1) === l.slice(1) ? `±${u.slice(1)}` : `${u}/${l}`;
+}
+// Returns [minus, plus] in mm, or null when there is no numeric tolerance. The limits are nominal - minus and nominal + plus.
 export function parseToleranceStrict(text) {
-  const t = (text || '').replace(/,/g, '.');
-  let m = /[±]\s*([0-9]*\.?[0-9]+)/.exec(t);
-  if (m) return [Number(m[1]), Number(m[1])];
-  m = /\+\s*([0-9]*\.?[0-9]+)\s*\/\s*-?\s*([0-9]*\.?[0-9]+)/.exec(t);
-  return m ? [Number(m[2]), Number(m[1])] : null;
+  const [u, l] = (splitTolerance(text) || []).map(Number); return u >= l ? [0 - l, u] : null;
 }
 const parseTolerance = (text) => parseToleranceStrict(text) || [0.05, 0.05];
 

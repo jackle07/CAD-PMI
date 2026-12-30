@@ -195,7 +195,7 @@ export function writePmi({ links, extra = {}, datums, faceOf, pds, ctx, next }) 
     add(`DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#${dim},#${rep})`);
     const tol = parseToleranceStrict(tolText);
     if (tol) {
-      const [lo, hi] = tol.map((t) => add(`MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t)}),#${mm})`));
+      const [lo, hi] = [0 - tol[0], tol[1]].map((t) => add(`MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t)}),#${mm})`));
       add(`PLUS_MINUS_TOLERANCE(#${add(`TOLERANCE_VALUE(#${lo},#${hi})`)},#${dim})`);
     }
     written.set(key, { id: dim, aspects });
