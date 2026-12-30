@@ -131,6 +131,10 @@ async function loadModel({ path, quality }, tick) {
 function useModel({ entry, mesh, cached, quality }) {
   S.model = { name: entry.name, entry, quality, meta: mesh.meta, buf: mesh.buf, faceIds: mesh.faceIds, cached };
   Object.assign(S, readWork(entry), { lastExport: null });
+  if (!entry.sample && S.pdfEntry?.sample) { // the sample's drawing and balloon table do not belong to the user's part
+    S.pdf?.close();
+    Object.assign(S, { pdf: null, pdfEntry: null, prefill: {} });
+  }
   return modelSummary();
 }
 async function loadPdf({ path, csv_path: csvPath, scale }) {
@@ -143,6 +147,7 @@ async function loadPdf({ path, csv_path: csvPath, scale }) {
   if (S.pdf) S.pdf.close();
   S.pdf = pdf;
   S.pdfEntry = entry;
+  if (!entry.sample && S.model?.entry.sample) Object.assign(S, { model: null, links: {}, datums: {}, pmi: {}, lastExport: null });
   if (entry.prefill) S.prefill = entry.prefill;
   else if (csvPath) S.prefill = S.csvs.get(csvPath) || {};
   else S.prefill = entry.sample ? parseCsv(await (await grab(`${SAMPLE}.csv`)).text()) : {};

@@ -1162,7 +1162,7 @@ $('btn-rerun-validate').addEventListener('click', () => $('btn-validate').click(
 // ------------------------------------------------------------------ New Project / Clear Workspace
 const stagedFiles = { step: null, pdf: null, csv: null };
 
-function resetClientWorkspace() {
+function clearModelView() {
   if (state.meshObj) {
     scene.remove(state.meshObj);
     state.meshObj.geometry.dispose();
@@ -1188,7 +1188,9 @@ function resetClientWorkspace() {
   $('hud-hover').classList.add('hidden');
   $('hud-meta').classList.add('hidden');
   $('model-name-label').textContent = '';
+}
 
+function clearPdfView() {
   state.pdf = null;
   state.pdfPage = 0;
   pdfUserMoved = false;
@@ -1197,7 +1199,11 @@ function resetClientWorkspace() {
   pdfStage.classList.add('hidden');
   $('pdf-empty').classList.remove('hidden');
   $('pdf-page-label').textContent = '—';
+}
 
+function resetClientWorkspace() {
+  clearModelView();
+  clearPdfView();
   state.curBalloon = null;
   $('cur-balloon-badge').textContent = 'None';
   $('inp-go-balloon').value = '';
@@ -1373,6 +1379,7 @@ async function loadStep(path) {
     state.pickedTo.clear();
     state.coaxHighlight.clear();
     await loadMeshBinary();
+    if (state.pdf && !(await apiJson('/api/workspace')).active_pdf) clearPdfView(); // the sample's drawing went away with the sample
     const proj = await apiJson('/api/project');
     measureUi.loadData?.(measureStore.read());
     applyProject(proj);
@@ -1399,6 +1406,10 @@ async function loadPdf(path, csvPath = null, page = 0) {
       body: JSON.stringify(body),
     });
     state.pdf = pdf;
+    if (state.model && !(await apiJson('/api/workspace')).active_model) { // likewise the sample's model
+      clearModelView();
+      applyProject(await apiJson('/api/project'));
+    }
     await showPdfPage(page);
     setStatus(`${pdf.pdf_name} (${pdf.total_balloons} balloons, ${pdf.circled_balloons} circled)`);
     toast(`Loaded PDF: ${pdf.page_count} page(s), ${pdf.total_balloons} balloons`, 'ok');
