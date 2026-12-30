@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { initMeasureUi } from './js/measure-ui.js';
 import { downloadCsv, downloadStep, pageUrl, samplePaths } from './js/browser-api.js';
 import { createPmiView } from './js/pmi-view.js';
 
@@ -534,6 +535,7 @@ const pmiView = createPmiView({
   save: (pmi) => apiJson('/api/project/pmi', { method: 'POST', body: JSON.stringify(pmi) }).catch((e) => toast(e.message, 'err')),
   onSelect: (key) => { if (key[0] === 'b') { switchTab('callout'); selectBalloon(Number(key.slice(1)), true, false); } else switchTab('datums'); },
   flyTo: (v) => fitModel(v),
+  busy: () => measureUi.drawing(), // clicks belong to the measuring path being drawn
 });
 
 let pointerDownPos = null;
@@ -577,6 +579,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const dy = e.clientY - pointerDownPos[1];
   pointerDownPos = null;
   if (Math.hypot(dx, dy) > 4) return; // user orbited
+  if (measureUi.click(e)) return; // drawing a measuring path
   const fid = pickFaceAt(e.clientX, e.clientY);
   if (!fid) return;
   const targetSet = $('chk-pick-to').checked ? state.pickedTo : state.picked;
@@ -828,6 +831,7 @@ $('btn-clear-to').addEventListener('click', () => {
 
 async function selectBalloon(n, center = false, zoom = true) {
   state.curBalloon = n;
+  measureUi.select(n);
   $('cur-balloon-badge').textContent = `#${n}`;
   $('inp-go-balloon').value = n;
   pmiView.select(`b${n}`);
@@ -1046,6 +1050,7 @@ function applyProject(proj) {
   renderValidationList();
   renderPdfOverlays();
   pmiView.refresh(proj.pmi).catch((e) => toast(e.message, 'err'));
+  measureUi.refresh();
 }
 
 function renderLinksList() {
@@ -1458,6 +1463,11 @@ $('btn-export-ap242').addEventListener('click', async () => {
     hideProgress();
     toast(e.message, 'err');
   }
+});
+
+// ------------------------------------------------------------------ Measuring paths
+const measureUi = initMeasureUi({
+  state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality: () => $('sel-quality').value,
 });
 
 // ------------------------------------------------------------------ Boot

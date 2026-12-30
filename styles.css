@@ -169,7 +169,7 @@ html, body {
 /* Inspector */
 .pane-inspector { background: var(--panel); }
 .tabs {
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-auto-flow: column; grid-auto-columns: auto;
   border-bottom: 1px solid var(--border); flex-shrink: 0;
 }
 .tab {
@@ -351,6 +351,7 @@ html, body {
 }
 
 /* PMI callouts on the 3D model */
+.hud-chip { top: auto; bottom: 10px; left: auto; right: 10px; }
 .pmi-bar, .pmi-edit {
   position: absolute; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   padding: 6px 8px; background: rgba(22, 27, 34, .92); border: 1px solid var(--border); border-radius: var(--radius); font-size: 11px;
@@ -362,3 +363,16 @@ html, body {
 .pmi-form .input { width: 130px; padding: 2px 6px; font-size: 11px; }
 .pmi-edit .select { width: auto; padding: 2px 6px; font-size: 11px; }
 .pmi-bar.hidden, .pmi-edit.hidden, .pmi-form.hidden { display: none; }
+/* Measuring paths */
+.mp-tools { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.mp-hint { background: rgba(244,114,182,0.12); border: 1px solid rgba(244,114,182,0.45); border-radius: 6px; padding: 7px 9px; font-size: 12px; }
+.mp-feature { border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; margin-bottom: 6px; background: #0d1117; }
+.mp-path { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 12px; }
+.mp-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 4px 0; align-items: end; }
+.mp-field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.mp-field .input-xs { width: 100%; }
+.mp-build { width: 100%; margin: 10px 0 4px; }
+.mp-result { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; font-size: 12px; }
+.mp-warn { border-left: 3px solid var(--amber); padding: 4px 8px; background: rgba(245,158,11,0.1); }
+.mp-name { margin: 5px 0; }
+#tab-paths summary { cursor: pointer; font-size: 12px; margin: 4px 0; }

@@ -40,7 +40,7 @@ function meshGeometry(state) {
   };
 }
 
-export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, fetchFaces, save, toast, onSelect, flyTo }) {
+export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, fetchFaces, save, toast, onSelect, flyTo, busy }) {
   let pmi = emptyPmi();
   let geom = null;
   let geomFor = null;
@@ -162,7 +162,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   }
 
   function calloutAt(e) {
-    if (!$('chk-pmi').checked) return null;
+    if (!$('chk-pmi').checked || busy()) return null;
     const view = views.find((v) => v.id === active);
     let best = null;
     for (const c of callouts) {
@@ -199,7 +199,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       item(drag.key).text = [drag.at[0] + p.uv[0] - drag.from[0], drag.at[1] + p.uv[1] - drag.from[1]];
       layout();
       draw();
-    } else if (!e.buttons) dom.style.cursor = mode ? 'crosshair' : calloutAt(e) ? 'move' : '';
+    } else if (!e.buttons && !busy()) dom.style.cursor = mode ? 'crosshair' : calloutAt(e) ? 'move' : '';
   }, true);
 
   const release = (e) => {
