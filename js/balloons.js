@@ -1,7 +1,9 @@
 // Balloons the user puts on a drawing: reading the dimension next to a click, and writing the ballooned PDF.
-// A balloon: { n, page, cx, cy, r, ax, ay, row }. cx, cy is its middle and ax, ay the point it belongs to,
+// A balloon: { n, page, cx, cy, r, ax, ay, row }. cx, cy is its middle and ax, ay the dimension it belongs to (kept when it is moved, no line is drawn),
 // both in the page's picture units. row holds what was read or typed: text_on_drawing, dim_type, nominal, tolerance.
 import { GDT_WORDS } from './project-core.js';
+
+export const BALLOON_COLORS = [['Red', '#c71414'], ['Blue', '#1552c9'], ['Green', '#0b7a3b'], ['Orange', '#c75a00'], ['Purple', '#7a1fb8'], ['Magenta', '#c2127e'], ['Black', '#111111']];
 
 const SYMBOL_KIND = { '⌖': 'position', '⏥': 'flatness', '⏤': 'straightness', '⌭': 'cylindricity', '⊥': 'perpendicularity', '⟂': 'perpendicularity', '∥': 'parallelism', '⫽': 'parallelism', '∠': 'angularity',
   '⌒': 'line profile', '⌓': 'surface profile', '◎': 'concentricity', '⌯': 'symmetry', '↗': 'circular runout', '⌰': 'total runout', '○': 'circularity' };
@@ -120,22 +122,25 @@ export function freePlace(ax, ay, r, page) {
   return best ? [best[1], best[2]] : [ax, ay];
 }
 
-// Writes the balloons into a copy of the drawing. toPdf(page, x, y) gives the point in the PDF's own units.
-export async function balloonedPdf(bytes, balloons, toPdf) {
+// Writes the balloons into a copy of the drawing. covers: white spots over printed balloons. toPdf(page, x, y) gives the point in the PDF's own units.
+export async function balloonedPdf(bytes, { mine: balloons, covers, color: hex }, toPdf) {
   const { PDFDocument, StandardFonts, degrees, rgb } = await import('../vendor/pdf-lib/pdf-lib.esm.min.js');
   let doc;
   try { doc = await PDFDocument.load(bytes, { updateMetadata: false }); } catch (e) {
     throw new Error(/encrypt/i.test(e.message) ? 'This PDF is protected, so balloons cannot be written into it. Save an unprotected copy first.' : `This PDF could not be changed: ${e.message}`);
   }
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
-  const color = rgb(0.78, 0.08, 0.08);
+  const color = rgb(...[1, 3, 5].map((i) => parseInt((hex || BALLOON_COLORS[0][1]).slice(i, i + 2), 16) / 255));
+  for (const v of covers) { // a printed balloon that was moved or deleted disappears under a white spot
+    const [c, e] = await Promise.all([toPdf(v.page, v.cx, v.cy), toPdf(v.page, v.cx + v.r, v.cy)]);
+    const r = Math.hypot(e[0] - c[0], e[1] - c[1]);
+    doc.getPage(v.page).drawEllipse({ x: c[0], y: c[1], xScale: r, yScale: r, color: rgb(1, 1, 1) });
+  }
   for (const b of balloons) {
     const page = doc.getPage(b.page);
-    const [c, e, a] = await Promise.all([toPdf(b.page, b.cx, b.cy), toPdf(b.page, b.cx + b.r, b.cy), toPdf(b.page, b.ax, b.ay)]);
+    const [c, e] = await Promise.all([toPdf(b.page, b.cx, b.cy), toPdf(b.page, b.cx + b.r, b.cy)]);
     const r = Math.hypot(e[0] - c[0], e[1] - c[1]);
     const u = [(e[0] - c[0]) / r, (e[1] - c[1]) / r]; // to the right as the page is read, also on turned pages
-    const d = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    if (d > r) page.drawLine({ start: { x: c[0] + ((a[0] - c[0]) * r) / d, y: c[1] + ((a[1] - c[1]) * r) / d }, end: { x: a[0], y: a[1] }, thickness: r * 0.08, color });
     page.drawEllipse({ x: c[0], y: c[1], xScale: r, yScale: r, borderWidth: r * 0.11, borderColor: color, color: rgb(1, 1, 1) });
     const s = String(b.n);
     const size = r * (s.length > 2 ? 0.85 : 1.1);

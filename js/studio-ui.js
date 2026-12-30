@@ -578,6 +578,20 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (!c.gdt && !c.nominal) useCad(c); save(); onChange(); syncLink(c); plan = null; openChar(c); return c;
   }
 
+  // Makes the characteristic of the clicked balloon from what is known about it.
+  function fromBalloon(extra = {}) {
+    const p = prefill; const kind = document.getElementById('mp-balloonkind')?.value || prefillKind(); const g = CHARS[kind].gdt ? p?.gdt : null; const n = balloon; balloon = null;
+    return createChar(kind, { ...extra, balloon: n, nominal: p?.nominal || '', tolerance: p?.tolerance || '', text: p?.text_on_drawing || '', ...(g ? { gdt: { value: g.value || '', dia: Boolean(g.dia), mod: g.mod || null, refs: g.refs || [] } } : {}) });
+  }
+  // Ties a balloon to a feature (id), and makes its characteristic first when there is none. Without an id the user picks it next.
+  async function linkBalloon(n, id) {
+    await select(n);
+    const c = project.characteristics.find((x) => x.balloon === n);
+    if (!c) return void fromBalloon(id ? { features: [id] } : { features: [] });
+    if (id) { c.features = [...new Set([...c.features, id])]; syncLink(c); plan = null; save(); onChange(); }
+    openChar(c);
+  }
+
   // ---------------------------------------------------------------- deleting and copying
   const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`; const names = (l, of) => `${l.slice(0, 4).map(of).join(', ')}${l.length > 4 ? ' and more' : ''}`;
   async function deleteFeatures(ids) {
@@ -716,10 +730,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     usecad: () => { useCad(current()); syncLink(current()); changed(); },
     copychar: () => { copyChar(current()); },
     delchar: () => { deleteChars(csel.length > 1 ? [...csel] : [cur]); },
-    fromballoon: () => {
-      const p = prefill; const kind = document.getElementById('mp-balloonkind')?.value || prefillKind(); const g = CHARS[kind].gdt ? p?.gdt : null; const n = balloon; balloon = null;
-      createChar(kind, { balloon: n, nominal: p?.nominal || '', tolerance: p?.tolerance || '', text: p?.text_on_drawing || '', ...(g ? { gdt: { value: g.value || '', dia: Boolean(g.dia), mod: g.mod || null, refs: g.refs || [] } } : {}) });
-    },
+    fromballoon: () => fromBalloon(),
     giveballoon: () => { const c = current(); c.balloon = balloon; balloon = null; syncLink(c); changed(); }, noballoon: () => { balloon = null; render(); },
     savefile: () => download(`${stem()}.cadproject.json`, JSON.stringify({ model: fileId(), project }, null, 1), 'application/json'),
     build, dmis: () => download(`${stem()}.dmi`, toDmis(plan, assignNames(plan), stem()), 'text/plain'), csv: () => download(`${stem()}_characteristics.csv`, toCsv(plan, assignNames(plan)), 'text/csv'),
@@ -808,5 +819,5 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   // Everything made in these panels, as plain JSON. loadData waits for the next refresh and never writes links.
   const saveData = () => (project && projectId === modelId() ? structuredClone(project) : null);
   const loadData = (data) => { pending = data ?? null; };
-  return { click, refresh, select, menu, setBalloon, saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool || (activeTab() === 'program' && strategy.tool())), resolved: () => (project ? resolveProject(project, lineOf) : null) };
+  return { click, refresh, select, menu, setBalloon, linkBalloon, features: () => (project ? project.features.map((f) => ({ id: f.id, name: f.name })) : []), saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool || (activeTab() === 'program' && strategy.tool())), resolved: () => (project ? resolveProject(project, lineOf) : null) };
 }

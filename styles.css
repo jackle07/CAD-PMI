@@ -416,10 +416,11 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 
 /* The user's own balloons */
 .pdf-viewport.placing, .pdf-viewport.placing .balloon-hit { cursor: crosshair; }
-.balloon-hit.own { background: #fff; border: 2px solid #c71414; color: #c71414; font: 700 14px/1 Arial, sans-serif; display: flex; align-items: center; justify-content: center; box-sizing: border-box; z-index: 1; cursor: move; touch-action: none; }
-.balloon-hit.own.linked-reviewed { background: #d9f7ea; } .balloon-hit.own.linked-unreviewed { background: #fdefd2; } .balloon-hit.own.selected { box-shadow: 0 0 0 4px rgba(59,130,246,.55); }
-.balloon-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; } .balloon-line line { stroke: #c71414; stroke-width: 1.6; }
-.balloon-anchor { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: #3b82f6; border: 2px solid #fff; transform: translate(-50%, -50%); cursor: move; z-index: 2; touch-action: none; }
+.balloon-hit.own { background: #fff; border: 2px solid var(--balloon, #c71414); color: var(--balloon, #c71414); font: 700 14px/1 Arial, sans-serif; display: flex; align-items: center; justify-content: center; box-sizing: border-box; z-index: 1; cursor: move; touch-action: none; }
+.balloon-hit.own.linked-reviewed, .balloon-hit.own.linked-unreviewed { background: #fff; border-width: 2px; }
+.balloon-hit.own.selected { background: #fff; border-width: 2px; box-shadow: 0 0 0 4px rgba(59,130,246,.55); }
+.balloon-hit.own.linked-reviewed::after, .balloon-hit.own.linked-unreviewed::after { content: ''; position: absolute; right: -14%; top: -14%; width: 38%; height: 38%; border-radius: 50%; border: 1.5px solid #fff; background: var(--green); box-sizing: border-box; }
+.balloon-hit.own.linked-unreviewed::after { background: var(--amber); }
 .balloon-hint, .balloon-bar { position: absolute; left: 10px; right: 10px; z-index: 6; background: rgba(22,27,34,.95); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
 .balloon-hint { top: 10px; right: auto; border-color: var(--accent, #3b82f6); }
 .balloon-bar { bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; cursor: default; }
@@ -460,3 +461,7 @@ body.arranging { user-select: none; } body.arranging .pane > :not(.pane-header):
 .sys-box .mp-field .field-row, .sys-zero { flex-wrap: nowrap; gap: 6px; } .sys-box .select { min-width: 0; flex: 1; } .sys-zero { margin-top: 4px; align-items: center; } .sys-zero .input-xs { width: 62px; flex: none; } .sys-end { justify-content: flex-end; }
 .nominals { margin: 6px 0; font-size: 11.5px; } .nominals table { width: 100%; border-collapse: collapse; margin-top: 3px; } .nominals th { text-align: left; font-weight: 500; color: var(--muted); padding: 1px 4px 1px 0; white-space: nowrap; } .nominals td, .nominals table:first-of-type tr:first-child th { text-align: right; font-variant-numeric: tabular-nums; padding: 1px 0 1px 4px; }
 .nominal-card { position: absolute; top: 54px; right: 10px; z-index: 6; width: 262px; max-width: calc(100% - 20px); padding: 8px 10px; background: rgba(13,17,23,.9); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; } .nominal-card.hidden { display: none; } .nominal-card .nominals { margin: 4px 0 0; }
+.balloon-cover { position: absolute; border-radius: 50%; background: #fff; transform: translate(-50%, -50%); pointer-events: none; }
+.balloon-hit { cursor: move; touch-action: none; }
+.pdf-viewport.placing .balloon-hit { cursor: move; }
+.select-xs { width: auto; padding: 2px 4px; font-size: 11px; }

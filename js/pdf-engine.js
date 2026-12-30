@@ -76,7 +76,7 @@ export class PdfDrawing {
       standardFontDataUrl: asset('standard_fonts/'), wasmUrl: asset('wasm/'), isEvalSupported: false });
     self.doc = await self.task.promise;
     self.pages = [];
-    self.marks = { mine: [], removed: [] }; // the user's own balloons, and printed numbers that are not balloons
+    self.marks = { mine: [], removed: [], covers: [] }; // the user's own balloons, printed ones that no longer count, and white spots over printed ones
     self.index = new Map();
     for (let p = 0; p < self.doc.numPages; p++) await self.scan(p);
     return self;
