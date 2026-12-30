@@ -473,7 +473,7 @@ export function importLinks(project, links, datums, split, make) {
 export function resolveProject(project, pathLine = () => []) {
   const ok = (id) => !tryGeometry(project, id).error;
   return {
-    characteristics: project.characteristics.map((c) => ({ id: c.id, name: charName(c), complete: !checkCharacteristic(project, c).filter((m) => !m.startsWith('the CAD value')).length, ...toLink(project, c), features: c.features, features2: c.features2 })),
+    characteristics: project.characteristics.map((c) => ({ id: c.id, kind: c.kind, name: charName(c), complete: !checkCharacteristic(project, c).filter((m) => !m.startsWith('the CAD value')).length, ...toLink(project, c), features: c.features, features2: c.features2 })),
     datums: Object.fromEntries(Object.entries(project.datums).filter(([, d]) => ok(d.featureId)).map(([l, d]) => [l, { featureId: d.featureId, faces: rootFaces(project, d.featureId) }])),
     features: project.features.filter((f) => ok(f.id)).map((f) => ({ id: f.id, name: f.name, type: f.type, constructed: Boolean(f.op), faces: rootFaces(project, f.id), geometry: geometryOf(project, f.id) })),
     paths: project.paths.map((p) => { const f = featureById(project, p.featureId); return f && { id: p.id, name: p.name, featureId: p.featureId, polyline: pathLine(p, f), closed: p.type === 'ring' || (p.type === 'circle' && (p.sweep ?? 360) >= 360) || Boolean(p.closed) }; }).filter((p) => p && p.polyline.length),

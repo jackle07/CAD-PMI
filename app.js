@@ -528,7 +528,7 @@ const pmiView = createPmiView({
   state, scene, camera, controls, dom: renderer.domElement, $, hitAt, toast,
   fetchFaces: async (ids) => (await apiJson('/api/model/faces', { method: 'POST', body: JSON.stringify({ ids }) })).faces,
   save: (pmi) => apiJson('/api/project/pmi', { method: 'POST', body: JSON.stringify(pmi) }).catch((e) => toast(e.message, 'err')),
-  onSelect: (key) => { if (key[0] === 'b') selectBalloon(Number(key.slice(1)), true, false); else { switchTab('features'); measureUi.refresh(); } },
+  onSelect: (key) => { if (key[0] === 'b') selectBalloon(Number(key.slice(1)), true, false); else if (key[0] === 'c') openCharacteristic(key.slice(1)); else { switchTab('features'); measureUi.refresh(); } },
   flyTo: (v) => fitModel(v),
   busy: () => measureUi.drawing(), // clicks belong to the measuring path being drawn
 });
@@ -1045,7 +1045,25 @@ function applyProject(proj) {
   renderValidationList();
   renderPdfOverlays();
   pmiView.refresh(proj.pmi).catch((e) => toast(e.message, 'err'));
-  measureUi.refresh();
+  measureUi.refresh().then(showUnballooned);
+}
+
+// Characteristics without a balloon number get a callout on the model too.
+let extraTimer = 0;
+function showUnballooned() {
+  clearTimeout(extraTimer);
+  extraTimer = setTimeout(() => {
+    const list = measureUi.resolved()?.characteristics || [];
+    pmiView.setExtra(Object.fromEntries(list.filter((c) => !c.balloon && c.complete && c.faces.length).map((c) => [c.id, c])))
+      ?.catch((e) => toast(e.message, 'err'));
+  }, 120);
+}
+function openCharacteristic(id) {
+  switchTab('chars');
+  measureUi.refresh().then(() => {
+    const row = document.querySelector(`#tab-chars [data-char="${CSS.escape(id)}"]`);
+    if (row && !document.querySelector('#mp-open')?.contains(row)) row.click();
+  });
 }
 
 function renderLinksList() {
@@ -1465,7 +1483,7 @@ $('btn-export-ap242').addEventListener('click', async () => {
 // ------------------------------------------------------------------ Measuring paths
 const measureUi = initMeasureUi({
   state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, applyProject, switchTab, quality: () => $('sel-quality').value,
-  onChange: () => measureStore.changed(),
+  onChange: () => { measureStore.changed(); showUnballooned(); },
 });
 
 // ------------------------------------------------------------------ Save and load a project file

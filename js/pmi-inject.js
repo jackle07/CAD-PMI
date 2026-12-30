@@ -162,12 +162,12 @@ function writeAspect(add, pds, faces, single = 'SHAPE_ASPECT') {
 
 // Writes datums, dimensions and tolerances as new entities, starting at number `next`.
 // faceOf(i) gives { id, rep } of model face i in the STEP file.
-export function writePmi({ links, datums, faceOf, pds, ctx, next }) {
+export function writePmi({ links, extra = {}, datums, faceOf, pds, ctx, next }) {
   const lines = [];
   const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
   const notes = [];
   const counts = { dims: 0, datums: 0, gdt: 0 };
-  const written = new Map(); // "b12" or "dA" -> { id, aspects }
+  const written = new Map(); // "b12", "dA" or "cC3" -> { id, aspects }
   const facesOf = (ids) => [...new Map((ids || []).map(faceOf).filter(Boolean).map((f) => [f.id, f])).values()];
   const mm = add('( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )');
   const datumIds = {};
@@ -193,25 +193,25 @@ export function writePmi({ links, datums, faceOf, pds, ctx, next }) {
     written.set(key, { id: dim, aspects });
     counts.dims++;
   };
-  for (const b of Object.keys(links).map(Number).sort((p, q) => p - q)) {
-    const L = links[b];
+  const all = [...Object.keys(links).map(Number).sort((p, q) => p - q).map((b) => [`b${b}`, `Balloon ${b}`, links[b]]),
+    ...Object.entries(extra).map(([id, L]) => [`c${id}`, L.name, L])];
+  for (const [key, who, L] of all) {
     const faces = facesOf(L.faces);
     const nominal = toFloat(L.nominal);
-    const key = `b${b}`;
-    if (!faces.length) notes.push(`Balloon ${b}: no usable faces, skipped`);
+    if (!faces.length) notes.push(`${who}: no usable faces, skipped`);
     else if (L.callout === 'gdt') {
       const g = L.gdt || {};
       try {
         written.set(key, writeTolerance({ add, pds, mm, datumIds },
           { kind: g.kind, value: toFloat(g.value) ?? NaN, datums: g.refs, dia: g.dia, mod: g.mod }, faces));
         counts.gdt++;
-      } catch (e) { notes.push(`Balloon ${b}: not exported, ${e.message}`); }
+      } catch (e) { notes.push(`${who}: not exported, ${e.message}`); }
     } else if (L.callout === 'distance') {
       const to = facesOf(L.faces2);
-      if (!to.length || nominal === null) { notes.push(`Balloon ${b}: a distance needs TO faces and a numeric nominal, skipped`); continue; }
+      if (!to.length || nominal === null) { notes.push(`${who}: a distance needs TO faces and a numeric nominal, skipped`); continue; }
       const [p, q] = [writeAspect(add, pds, faces), writeAspect(add, pds, to)];
       dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',$,#${p},#${q})`, [p, q]);
-    } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) notes.push(`Balloon ${b}: this size type is not exported`);
+    } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) notes.push(`${who}: this size type is not exported`);
     else {
       const a = writeAspect(add, pds, faces);
       dimension(key, nominal, L.tolerance, `DIMENSIONAL_SIZE(#${a},'${L.dim_type}')`, [a]);

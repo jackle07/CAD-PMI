@@ -50,6 +50,8 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   let picked = null; // callout key
   let mode = null; // 'place' or 'add' while waiting for a click on a face
   let drag = null;
+  let extra = {}; // characteristics without a balloon number
+  const linkOf = (key) => ({ d: state.datums, b: state.links, c: extra })[key[0]][key.slice(1)];
   const group = new THREE.Group();
   scene.add(group);
 
@@ -118,7 +120,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
 
   function layout() {
     if (!geom) { callouts = []; views = []; } else {
-      callouts = buildCallouts({ links: state.links, datums: state.datums, faces: state.pmiFaces, geom, pmi });
+      callouts = buildCallouts({ links: state.links, extra, datums: state.datums, faces: state.pmiFaces, geom, pmi });
       views = pmiViews(callouts, pmi, geom);
     }
     if (active !== 'all' && !views.some((v) => v.id === active)) active = 'all';
@@ -129,7 +131,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   // Call after links, datums or the model change.
   async function refresh(saved) {
     if (saved) pmi = { ...emptyPmi(), ...structuredClone(saved) };
-    const ids = new Set([...Object.values(state.links), ...Object.values(state.datums)].flatMap((l) => [...(l.faces || []), ...(l.faces2 || [])]));
+    const ids = new Set([...Object.values(state.links), ...Object.values(extra), ...Object.values(state.datums)].flatMap((l) => [...(l.faces || []), ...(l.faces2 || [])]));
     const mesh = state.meshObj;
     if (!mesh) { geom = null; geomFor = null; state.pmiFaces = {}; redraw(); return; }
     if (geomFor !== mesh) { state.pmiFaces = {}; geom = null; }
@@ -213,7 +215,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       if (!hit) return;
       const c = callouts.find((x) => x.key === picked);
       if (!c) { mode = null; return; }
-      const link = picked[0] === 'd' ? state.datums[picked.slice(1)] : state.links[picked.slice(1)];
+      const link = linkOf(picked);
       if (![...(link.faces || []), ...(link.faces2 || [])].includes(hit.face)) { toast('That face is not linked to this callout. Click one of its faces.', 'err'); return; }
       const points = mode === 'add' ? [...c.leaders] : [];
       item(c.head).leaders = [...points, hit.point];
@@ -286,9 +288,10 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   return {
     refresh,
     showView(id) { if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
+    setExtra(links) { if (JSON.stringify(links) === JSON.stringify(extra)) return null; extra = links; return refresh(); },
     select(key) { picked = callouts.some((c) => c.key === key) ? key : null; mode = null; draw(); renderBar(); },
     // What the AP242 export needs, as plain data.
-    exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views }),
+    exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views, extra }),
     debug: () => ({ callouts, views, pmi }),
   };
 }

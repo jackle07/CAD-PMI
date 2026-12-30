@@ -25,7 +25,7 @@ export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, repo
   const homes = new Map(splitter.shells.flatMap((s) => s.faces.map((f) => [f, s.home])));
   const order = faceIds || splitter.shells.flatMap((s) => s.faces);
   const { pds, ctx } = splitter.shells[0];
-  const pmi = writePmi({ links, datums, pds, ctx, next: splitter.maxId + 1,
+  const pmi = writePmi({ links, extra: shown?.extra, datums, pds, ctx, next: splitter.maxId + 1,
     faceOf: (i) => { const id = order[i - 1]; return id ? { id, rep: homes.get(id) } : null; } });
 
   if (shown?.callouts?.length) {

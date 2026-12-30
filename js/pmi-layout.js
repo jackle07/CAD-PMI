@@ -75,10 +75,10 @@ function axisCount(ids, faces) {
 
 export function describe(key, link, faces) {
   if (key[0] === 'd') return { kind: 'datum', name: `Datum ${key.slice(1)}`, framed: true, parts: [{ text: key.slice(1) }] };
-  const n = key.slice(1);
+  const who = key[0] === 'b' ? `Balloon ${key.slice(1)}` : link.name;
   if (link.callout === 'gdt') {
     const g = link.gdt || {};
-    return { kind: 'gdt', name: `Balloon ${n} ${(g.kind || '').replace(/_/g, ' ')}`, framed: true, stepType: (g.kind || '').replace(/_/g, ' '),
+    return { kind: 'gdt', name: `${who} ${(g.kind || '').replace(/_/g, ' ')}`, framed: true, stepType: (g.kind || '').replace(/_/g, ' '),
       parts: [{ symbol: g.kind }, { text: `${g.dia ? 'Ø' : ''}${String(g.value ?? '').replace(',', '.') || '?'}`, mod: g.mod || null },
         ...(g.refs || []).filter(Boolean).map((r) => ({ text: r }))] };
   }
@@ -88,10 +88,10 @@ export function describe(key, link, faces) {
   const limit = (t) => (Number(t) === 0 ? '0' : /^[+-]/.test(t) ? t : `+${t}`);
   const stack = limits ? [limit(limits[1]), limit(limits[2])] : null; // upper over lower, as ASME Y14.5 writes them
   const body = `${clean(link.nominal) || '?'}${/^±/.test(tol) || stack ? (stack ? '' : tol) : tol && ` ${tol}`}`;
-  if (link.callout === 'distance') return { kind: 'distance', name: `Balloon ${n} distance`, stepType: 'linear dimension', parts: [{ text: body, stack }] };
+  if (link.callout === 'distance') return { kind: 'distance', name: `${who} distance`, stepType: 'linear dimension', parts: [{ text: body, stack }] };
   const count = axisCount(link.faces, faces);
-  const pre = { diameter: 'Ø', radius: 'R' }[link.dim_type] || '';
-  return { kind: 'size', name: `Balloon ${n} ${link.dim_type || 'size'}`, stepType: link.dim_type === 'radius' ? 'radial dimension' : link.dim_type === 'diameter' ? 'diameter dimension' : 'linear dimension',
+  const pre = { diameter: 'Ø', radius: 'R' }[link.dim_type] || { x: 'X ', y: 'Y ', z: 'Z ' }[link.kind] || '';
+  return { kind: 'size', name: `${who} ${link.dim_type || 'size'}`, stepType: link.dim_type === 'radius' ? 'radial dimension' : link.dim_type === 'diameter' ? 'diameter dimension' : 'linear dimension',
     parts: [{ text: `${count > 1 ? `${count}X ` : ''}${pre}${body}${link.dim_type === 'angle' ? '°' : ''}`, stack }] };
 }
 
@@ -220,12 +220,14 @@ export function allViews(pmi) {
 
 // Returns one entry per callout: { key, head, headAt, name, kind, stepType, view, frame, depth, lines, tris, box, leaders }.
 // head is the callout that leads its block (often itself): it carries the leader lines and the position.
-export function buildCallouts({ links, datums, faces, geom, pmi }) {
+// extra holds characteristics that have no balloon number, by their id.
+export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
   const h = pmiHeight(geom, pmi);
   const views = allViews(pmi);
   const entries = [
     ...Object.keys(datums).sort().map((l) => [`d${l}`, datums[l]]),
     ...Object.keys(links).map(Number).sort((a, b) => a - b).map((n) => [`b${n}`, links[n]]),
+    ...Object.entries(extra).map(([id, L]) => [`c${id}`, L]),
   ].filter(([, L]) => (L.faces || []).some((f) => faces[f]));
   const list = entries.map(([key, L]) => {
     const link = { ...L, faces: L.faces.filter((f) => faces[f]), faces2: (L.faces2 || []).filter((f) => faces[f]) };
