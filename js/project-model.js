@@ -1,6 +1,7 @@
 // The measuring project: features, constructions, measuring paths, datums and characteristics.
 // Pure logic with no page access, so it can be tested in Node and shared by both versions.
 import { parseToleranceStrict, toFloat, GDT_KINDS } from './project-core.js';
+import { evaluate } from './formula.js';
 
 export const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -19,10 +20,11 @@ const PARALLEL = 0.999999;
 // ---------------------------------------------------------------- what a feature can act as
 // geometry: point{p} line{p,d,a,b} circle{p,d,r,inner} plane{p,d,size} cylinder{p,d,r,h0,h1,inner}
 //           cone{p,d,angle,r,h0,h1,apex,inner} sphere{p,r,inner} curve{pts,closed} surface{p,d}
-const pointOf = (g) => (['point', 'circle', 'sphere'].includes(g.kind) ? g.p : null);
+//           ellipse{p,d,u,r,r2} slot{p,d,u,length,width,h0,h1}  u = direction of the long side
+const pointOf = (g) => (['point', 'circle', 'sphere', 'ellipse', 'slot'].includes(g.kind) ? g.p : null);
 const axisOf = (g) => (['line', 'cylinder', 'cone'].includes(g.kind) ? { p: g.p, d: g.d } : null);
 const planeOf = (g) => (g.kind === 'plane' ? { p: g.p, d: g.d, size: g.size } : null);
-const dirOf = (g) => (['plane', 'line', 'cylinder', 'cone', 'circle'].includes(g.kind) ? g.d : null);
+const dirOf = (g) => (['plane', 'line', 'cylinder', 'cone', 'circle', 'ellipse', 'slot'].includes(g.kind) ? g.d : null);
 const lineThrough = (p, d, half = 15) => ({ kind: 'line', p, d, a: add(p, d, -half), b: add(p, d, half) });
 const planeAt = (p, d, size = 30) => ({ kind: 'plane', p, d, size });
 
@@ -78,19 +80,46 @@ function solveSphereOrCircle(rows, rhs) { // least squares by the normal equatio
 
 // ---------------------------------------------------------------- constructions
 const need = (ok, msg) => { if (!ok) throw new Error(msg); };
-const pointsOf = (gs) => { const p = gs.map(pointOf); need(p.every(Boolean), 'this uses points, circles or spheres'); return p; };
+const pointsOf = (gs) => { const p = gs.map(pointOf); need(p.every(Boolean), 'this uses points, circles, spheres or slots'); return p; };
 const round = (g) => (g.kind === 'cone' ? { ...g } : null);
 const coneRadius = (g, h) => Math.abs(h) * Math.tan((g.angle / 2) / DEG); // h = distance from the apex
 
+const flip = (d, like) => (dot(d, like) < 0 ? d.map((v) => -v) : d);
+const isCoaxial = (a, b) => Math.abs(dot(a.d, b.d)) > PARALLEL && len(sub(b.p, foot(b.p, a))) < 1e-3;
+const pickOf = (list, which) => { need(list.length, 'they do not meet'); const q = list[Math.max(0, Math.min(list.length, Number(which) || 1) - 1)]; return q; };
+const turn = (v, k, deg) => { const a = deg / DEG; const c = Math.cos(a); const s = Math.sin(a); return add(add(v.map((x) => x * c), cross(k, v), s), k, dot(k, v) * (1 - c)); };
+// Applies a movement to a whole feature: P moves points, D turns directions.
+function moved(g, P, D) {
+  const out = { ...g, p: P(g.p) };
+  for (const k of ['d', 'u', 'normal']) if (g[k]) out[k] = D(g[k]);
+  for (const k of ['a', 'b', 'apex']) if (g[k]) out[k] = P(g[k]);
+  if (g.pts) out.pts = g.pts.map(P);
+  return out;
+}
+function flatPair(a, b) { // plane shared by two circles, with circle centres in it
+  need(a.kind === 'circle' && b.kind === 'circle', 'this needs two circles'); need(Math.abs(dot(a.d, b.d)) > PARALLEL && Math.abs(dot(sub(b.p, a.p), a.d)) < 0.01, 'the circles are not in one plane. Project one first');
+  const w = sub(b.p, a.p); const gap = len(w); need(gap > 1e-6, 'the circles have the same centre'); const u = unit(w); return { u, v: cross(a.d, u), gap };
+}
+const throughLines = (a, b) => { // plane that holds two lines
+  const n = Math.abs(dot(a.d, b.d)) > PARALLEL ? cross(a.d, sub(b.p, a.p)) : cross(a.d, b.d); return planeAt(mid(a.p, b.p), unit(n));
+};
+const SOLUTION = (n) => ['Solution', '1', Array.from({ length: n }, (_, i) => [String(i + 1), String(i + 1)])];
+const XYZ = (p) => [p.x, p.y, p.z]; const IJK = (p) => unit([p.i, p.j, p.k]);
+const AT = { x: ['X', 0], y: ['Y', 0], z: ['Z', 0] }; const TO = { i: ['I', 0], j: ['J', 0], k: ['K', 1] };
+
 // count: [min, max] inputs. params: numbers the user types. solve gives the nominal geometry.
 export const OPS = {
-  intersect: { label: 'Intersection', count: [2, 3], solve: (gs) => {
+  intersect: { label: 'Intersection', count: [2, 3], params: { which: SOLUTION(2) }, solve: (gs, { which } = {}) => {
     const planes = gs.map(planeOf);
     if (gs.length === 3) { need(planes.every(Boolean), 'an intersection of three needs three planes'); return { kind: 'point', p: linePlane(planePlane(planes[0], planes[1], planes[0].p), planes[2]) }; }
     const [a, b] = gs;
     if (planes[0] && planes[1]) { const l = planePlane(planes[0], planes[1], mid(a.p, b.p)); return lineThrough(l.p, l.d); }
     const [pl, o] = planes[0] ? [a, b] : [b, a];
     if (planeOf(pl)) {
+      if (o.kind === 'circle') { // two points where the plane cuts the circle
+        const l = planePlane(pl, { p: o.p, d: o.d }, o.p); const h = len(sub(l.p, o.p)); need(h < o.r - 1e-6, 'the plane does not cut the circle');
+        const t = Math.sqrt(o.r ** 2 - h ** 2); return { kind: 'point', p: pickOf([add(l.p, l.d, t), add(l.p, l.d, -t)], which) };
+      }
       if (o.kind === 'sphere') {
         const c = drop(o.p, pl); const h = len(sub(c, o.p)); need(h < o.r - 1e-6, 'the plane does not cut the sphere');
         return { kind: 'circle', p: c, d: pl.d, r: Math.sqrt(o.r ** 2 - h ** 2) };
@@ -101,7 +130,28 @@ export const OPS = {
         const r = o.kind === 'cylinder' ? o.r : coneRadius(o, dot(sub(p, o.apex), o.d)); need(r > 1e-6, 'the plane passes through the tip of the cone');
         return { kind: 'circle', p, d: ax.d, r, inner: o.inner };
       }
+      if (o.kind === 'cylinder') { const k = Math.abs(dot(ax.d, pl.d)); return { kind: 'ellipse', p, d: pl.d, u: unit(sub(ax.d, pl.d.map((v) => v * dot(ax.d, pl.d)))), r: o.r / k, r2: o.r }; }
       return { kind: 'point', p };
+    }
+    if (a.kind === 'circle' && b.kind === 'circle') {
+      const { u, v, gap } = flatPair(a, b); const x = (gap ** 2 + a.r ** 2 - b.r ** 2) / (2 * gap); const y2 = a.r ** 2 - x ** 2; need(y2 > -1e-9, 'the circles do not meet');
+      const y = Math.sqrt(Math.max(0, y2)); return { kind: 'point', p: pickOf([y, -y].map((k) => add(add(a.p, u, x), v, k)), which) };
+    }
+    const solids = [a, b].filter((g) => ['cylinder', 'cone'].includes(g.kind));
+    if (solids.length === 2 && isCoaxial(a, b) && solids.some((g) => g.kind === 'cone')) { // the edge between two coaxial features
+      const [k, o] = a.kind === 'cone' ? [a, b] : [b, a]; const t = Math.tan((k.angle / 2) / DEG); let h;
+      if (o.kind === 'cylinder') h = o.r / t;
+      else { const s = dot(sub(o.apex, k.apex), k.d); const e = dot(k.d, o.d) > 0 ? 1 : -1; const q = Math.tan((o.angle / 2) / DEG); need(Math.abs(t - e * q) > 1e-9, 'the cones do not meet'); h = (-e * q * s) / (t - e * q); need(h > 1e-9 && e * (h - s) > 1e-9, 'the cones do not meet'); }
+      return { kind: 'circle', p: add(k.apex, k.d, h), d: k.d, r: h * t, inner: k.inner };
+    }
+    const curved = [a, b].find((g) => ['sphere', 'circle'].includes(g.kind)) || (solids.length === 1 && [a, b].some((g) => g.kind === 'line') ? solids[0] : null); const other = curved === a ? b : a;
+    if (curved && axisOf(other)) { // a line through a sphere, a circle or a cylinder wall: two points
+      const l = axisOf(other); let o = curved.p; let d = l.d; let p0 = l.p;
+      if (curved.kind === 'circle') need(Math.abs(dot(l.d, curved.d)) < 1e-6 && Math.abs(dot(sub(l.p, curved.p), curved.d)) < 0.01, 'the line is not in the plane of the circle');
+      need(curved.kind !== 'cone', 'a line with a cone is not available, use the cone with a plane');
+      if (curved.kind === 'cylinder') { const f = (v) => sub(v, curved.d.map((x) => x * dot(v, curved.d))); d = f(l.d); p0 = f(l.p); o = f(curved.p); need(len(d) > 1e-6, 'the line is parallel to the cylinder'); }
+      const w = sub(p0, o); const A = dot(d, d); const B = dot(w, d); const Q = B * B - A * (dot(w, w) - curved.r ** 2); need(Q >= -1e-9, 'the line misses it');
+      const e = Math.sqrt(Math.max(0, Q)); return { kind: 'point', p: pickOf([(-B + e) / A, (-B - e) / A].map((t) => add(l.p, l.d, t)), which) };
     }
     const [m, n] = [axisOf(a), axisOf(b)]; need(m && n, 'these two features have no intersection here');
     const [p, q] = between(m, n); return { kind: 'point', p: mid(p, q), gap: len(sub(p, q)) };
@@ -155,15 +205,69 @@ export const OPS = {
     const p = pointOf(b); need(p, 'choose a plane or axis, then a point, circle or sphere');
     if (planeOf(a)) return lineThrough(p, a.d); const ax = axisOf(a); need(ax, 'choose a plane or axis, then a point, circle or sphere'); return planeAt(p, ax.d);
   } },
+  average: { label: 'Average', count: [2, 99], solve: (gs) => { // the mean of features of one kind
+    const k = gs[0].kind; need(gs.every((g) => g.kind === k) && !['curve', 'surface', 'slot', 'ellipse'].includes(k), 'choose features of the same kind'); const p = mean(gs.map((g) => g.p)); const out = { ...gs[0], p };
+    if (gs[0].d) { need(gs.every((g) => Math.abs(dot(g.d, gs[0].d)) > 0.5), 'their directions are too different'); out.d = unit(gs.reduce((s, g) => add(s, flip(g.d, gs[0].d)), [0, 0, 0])); }
+    for (const f of ['r', 'angle', 'size', 'h0', 'h1']) if (gs.every((g) => g[f] !== undefined)) out[f] = gs.reduce((s, g) => s + g[f], 0) / gs.length;
+    if (k === 'line') return { kind: 'line', p, d: out.d, a: add(p, out.d, -len(sub(gs[0].b, gs[0].a)) / 2), b: add(p, out.d, len(sub(gs[0].b, gs[0].a)) / 2) };
+    if (k === 'plane') return planeAt(p, out.d, out.size); if (k === 'cone') out.apex = add(p, out.d, -out.r / Math.tan((out.angle / 2) / DEG)); return out;
+  } },
+  fitcylinder: { label: 'Cylinder from circles', count: [2, 99], solve: (gs) => {
+    need(gs.every((g) => g.kind === 'circle'), 'choose circles on the same axis'); const l = OPS.fitline.solve(gs); const d = flip(l.d, gs[0].d); need(dot(d, gs[0].d) > 0.9, 'the circles are not on one axis');
+    const t = gs.map((g) => dot(sub(g.p, l.p), d)); const r = gs.reduce((s, g) => s + g.r, 0) / gs.length; need(gs.every((g) => Math.abs(g.r - r) < 0.02 * r + 0.05), 'the circles have different diameters. Make a cone instead');
+    return { kind: 'cylinder', p: l.p, d, r, h0: Math.min(...t), h1: Math.max(...t), inner: gs[0].inner };
+  } },
+  fitcone: { label: 'Cone from circles', count: [2, 99], solve: (gs) => {
+    need(gs.every((g) => g.kind === 'circle'), 'choose circles on the same axis'); const l = OPS.fitline.solve(gs); let { d } = l; need(Math.abs(dot(d, gs[0].d)) > 0.9, 'the circles are not on one axis');
+    let t = gs.map((g) => dot(sub(g.p, l.p), d)); const r = gs.reduce((s, g) => s + g.r, 0) / gs.length; let k = gs.reduce((s, g, i) => s + t[i] * (g.r - r), 0) / t.reduce((s, v) => s + v * v, 0);
+    need(Math.abs(k) > 1e-6, 'the circles have the same diameter. Make a cylinder instead'); if (k < 0) { d = d.map((v) => -v); t = t.map((v) => -v); k = -k; }
+    return { kind: 'cone', p: l.p, d, r, angle: 2 * Math.atan(k) * DEG, apex: add(l.p, d, -r / k), h0: Math.min(...t), h1: Math.max(...t), inner: gs[0].inner };
+  } },
+  twolines: { label: 'Plane through two axes', count: [2, 2], solve: ([a, b]) => { const [m, n] = [axisOf(a), axisOf(b)]; need(m && n, 'choose two lines or axes'); return throughLines(m, n); } },
+  pointline: { label: 'Plane through point and axis', count: [2, 2], solve: ([a, b]) => { const p = pointOf(a) || pointOf(b); const l = axisOf(a) || axisOf(b); need(p && l, 'choose a point and an axis'); return planeAt(p, unit(cross(l.d, sub(p, l.p)))); } },
+  square: { label: 'Plane through axis, square to plane', count: [2, 2], solve: ([a, b]) => { const pl = planeOf(a) || planeOf(b); const l = axisOf(a) || axisOf(b); need(pl && l, 'choose an axis and a plane'); return planeAt(l.p, unit(cross(l.d, pl.d)), pl.size); } },
+  tilt: { label: 'Plane at an angle', count: [2, 2], params: { angle: ['Angle °', 45] }, solve: ([a, b], { angle }) => { const pl = planeOf(a) || planeOf(b); const l = axisOf(a) || axisOf(b); need(pl && l, 'choose a plane and an axis to turn it around'); return planeAt(l.p, unit(turn(pl.d, l.d, angle)), pl.size); } },
+  dropline: { label: 'Perpendicular from point to axis', count: [2, 2], solve: ([a, b]) => { const p = pointOf(a) || pointOf(b); const l = axisOf(a) || axisOf(b); need(p && l, 'choose a point and an axis'); const q = foot(p, l); return { kind: 'line', p: mid(p, q), d: unit(sub(q, p)), a: p, b: q }; } },
+  tangent: { label: 'Tangent line', count: [2, 2], params: { which: SOLUTION(4) }, solve: ([a, b], { which }) => { // point and circle: 2 solutions; two circles: 2 outer, then 2 inner
+    const ps = [a, b].find((g) => g.kind === 'point'); let c = [a, b].filter((g) => g.kind === 'circle'); need(c.length === 2 || (ps && c.length === 1), 'choose two circles, or a point and a circle');
+    if (ps) c = [{ kind: 'circle', p: ps.p, d: c[0].d, r: 0 }, c[0]]; const { u, v, gap } = flatPair(c[0], c[1]); const out = [];
+    for (const [e, n] of ps ? [[1, 1], [1, -1]] : [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { // n·w = r at both circles, e flips the second side
+      const k = (c[0].r - e * c[1].r) / gap; if (Math.abs(k) >= 1) continue; const w = add(u.map((x) => x * k), v, n * Math.sqrt(1 - k * k));
+      const p = add(c[0].p, w, c[0].r); const q = add(c[1].p, w, e * c[1].r); if (len(sub(q, p)) > 1e-9) out.push({ kind: 'line', p: mid(p, q), d: unit(sub(q, p)), a: p, b: q });
+    }
+    need(out.length, 'there is no tangent, one is inside the other'); return pickOf(out, which);
+  } },
+  tangentcircle: { label: 'Circle fitted between two lines', count: [2, 2], params: { diameter: ['Diameter', 10], which: SOLUTION(4) }, solve: ([a, b], { diameter, which }) => {
+    const [m, n] = [a, b].map((g) => (g.kind === 'line' ? g : null)); need(m && n, 'choose two lines in one plane'); need(diameter > 0, 'the diameter must be more than zero'); const [p, q] = between(m, n); need(len(sub(p, q)) < 0.01, 'the lines are not in one plane');
+    const x = mid(p, q); const e = flip(n.d, m.d); const half = Math.acos(Math.min(1, dot(m.d, e))) / 2; const u = unit(add(m.d, e)); const v = unit(sub(m.d, e)); const r = diameter / 2;
+    return { kind: 'circle', p: pickOf([[u, 1, half], [u, -1, half], [v, 1, Math.PI / 2 - half], [v, -1, Math.PI / 2 - half]].map(([w, k, h]) => add(x, w, (k * r) / Math.sin(h))), which), d: unit(cross(m.d, e)), r };
+  } },
+  conesphere: { label: 'Ball in cone', count: [1, 1], params: { diameter: ['Ball diameter', 10] }, solve: ([a], { diameter }) => { need(round(a), 'this needs a cone'); need(diameter > 0, 'the diameter must be more than zero'); return { kind: 'sphere', p: add(a.apex, a.d, diameter / 2 / Math.sin((a.angle / 2) / DEG)), r: diameter / 2 }; } },
+  conedistance: { label: 'Cone at distance from tip', count: [1, 1], params: { distance: ['Distance', 20] }, solve: ([a], { distance }) => { need(round(a), 'this needs a cone'); need(distance > 0, 'the distance must be more than zero'); return { kind: 'circle', p: add(a.apex, a.d, distance), d: a.d, r: coneRadius(a, distance), inner: a.inner }; } },
+  endcircle: { label: 'End circle', count: [1, 1], params: { end: ['End', '1', [['1', 'First end'], ['2', 'Second end']]] }, solve: ([a], { end }) => {
+    need(['cylinder', 'cone'].includes(a.kind) && a.h1 !== undefined, 'this needs a cylinder or cone'); const p = add(a.p, a.d, Number(end) === 2 ? a.h1 : a.h0); return { kind: 'circle', p, d: a.d, r: a.kind === 'cone' ? coneRadius(a, dot(sub(p, a.apex), a.d)) : a.r, inner: a.inner };
+  } },
+  along: { label: 'Point along line', count: [1, 1], params: { distance: ['From the start', 10] }, solve: ([a], { distance }) => { need(a.kind === 'line', 'this needs a line'); return { kind: 'point', p: add(a.a, unit(sub(a.b, a.a)), distance) }; } },
+  extreme: { label: 'Lowest or highest', count: [2, 99], params: { axis: ['By', 'Z', [['X', 'X'], ['Y', 'Y'], ['Z', 'Z'], ['r', 'Diameter']]], side: ['Take', 'max', [['max', 'Highest'], ['min', 'Lowest']]] }, solve: (gs, { axis, side }) => {
+    const v = gs.map((g) => (axis === 'r' ? g.r : g.p['XYZ'.indexOf(axis)])); need(v.every((x) => x !== undefined), 'not all of them have a diameter'); return { ...gs[v.indexOf(side === 'min' ? Math.min(...v) : Math.max(...v))] };
+  } },
+  move: { label: 'Move', count: [1, 1], params: { x: ['Move X', 0], y: ['Move Y', 0], z: ['Move Z', 0] }, solve: ([a], p) => moved(a, (q) => add(q, XYZ(p)), (d) => d) },
+  rotate: { label: 'Turn around axis', count: [2, 2], params: { angle: ['Angle °', 90] }, solve: ([a, b], { angle }) => { const l = axisOf(b) || (b.kind === 'circle' ? b : null); need(l, 'choose a feature, then the axis or circle to turn it around'); return moved(a, (q) => add(l.p, turn(sub(q, l.p), l.d, angle)), (d) => turn(d, l.d, angle)); } },
+  mirror: { label: 'Mirror', count: [2, 2], solve: ([a, b]) => { const pl = planeOf(b); need(pl, 'choose a feature, then a plane'); return moved(a, (q) => add(q, pl.d, -2 * dot(sub(q, pl.p), pl.d)), (d) => add(d, pl.d, -2 * dot(d, pl.d))); } },
   offset: { label: 'Offset plane', count: [1, 1], params: { distance: ['Offset', 10] }, solve: ([a], { distance }) => { need(planeOf(a), 'an offset needs a plane'); return planeAt(add(a.p, a.d, distance), a.d, a.size); } },
-  axis: { label: 'Axis', count: [1, 1], solve: ([a]) => { const x = ['cylinder', 'cone', 'circle'].includes(a.kind) ? a : null; need(x, 'an axis comes from a cylinder, cone or circle'); return a.h1 === undefined ? lineThrough(a.p, a.d) : { kind: 'line', p: a.p, d: a.d, a: add(a.p, a.d, a.h0), b: add(a.p, a.d, a.h1) }; } },
-  center: { label: 'Centre point', count: [1, 1], solve: ([a]) => { need(['circle', 'sphere'].includes(a.kind), 'a centre comes from a circle or sphere'); return { kind: 'point', p: a.p }; } },
+  axis: { label: 'Axis', count: [1, 1], solve: ([a]) => { const x = ['cylinder', 'cone', 'circle', 'ellipse', 'slot'].includes(a.kind) ? a : null; need(x, 'an axis comes from a cylinder, cone or circle'); return a.h1 === undefined ? lineThrough(a.p, a.d) : { kind: 'line', p: a.p, d: a.d, a: add(a.p, a.d, a.h0), b: add(a.p, a.d, a.h1) }; } },
+  center: { label: 'Centre point', count: [1, 1], solve: ([a]) => { need(['circle', 'sphere', 'ellipse', 'slot', 'curve', 'surface', 'plane'].includes(a.kind), 'this has no centre'); return { kind: 'point', p: a.p }; } },
   coneat: { label: 'Cone at diameter', count: [1, 1], params: { diameter: ['Diameter', 20] }, solve: ([a], { diameter }) => {
     need(round(a), 'this needs a cone'); need(diameter > 0, 'the diameter must be more than zero');
     return { kind: 'circle', p: add(a.apex, a.d, diameter / 2 / Math.tan((a.angle / 2) / DEG)), d: a.d, r: diameter / 2, inner: a.inner };
   } },
   apex: { label: 'Cone tip', count: [1, 1], solve: ([a]) => { need(round(a), 'this needs a cone'); return { kind: 'point', p: a.apex }; } },
-  theoretical: { label: 'Point from numbers', count: [0, 0], params: { x: ['X', 0], y: ['Y', 0], z: ['Z', 0] }, solve: (_, { x, y, z }) => ({ kind: 'point', p: [x, y, z] }) },
+  theoretical: { label: 'Point from numbers', count: [0, 0], params: AT, solve: (_, p) => ({ kind: 'point', p: XYZ(p) }) },
+  theoline: { label: 'Line from numbers', count: [0, 0], params: { ...AT, ...TO, length: ['Length', 30] }, solve: (_, p) => lineThrough(XYZ(p), IJK(p), p.length / 2) },
+  theoplane: { label: 'Plane from numbers', count: [0, 0], params: { ...AT, ...TO }, solve: (_, p) => planeAt(XYZ(p), IJK(p)) },
+  theocircle: { label: 'Circle from numbers', count: [0, 0], params: { ...AT, ...TO, diameter: ['Diameter', 10] }, solve: (_, p) => { need(p.diameter > 0, 'the diameter must be more than zero'); return { kind: 'circle', p: XYZ(p), d: IJK(p), r: p.diameter / 2 }; } },
+  theocylinder: { label: 'Cylinder from numbers', count: [0, 0], params: { ...AT, ...TO, diameter: ['Diameter', 10], length: ['Length', 20] }, solve: (_, p) => { need(p.diameter > 0 && p.length > 0, 'the sizes must be more than zero'); return { kind: 'cylinder', p: XYZ(p), d: IJK(p), r: p.diameter / 2, h0: -p.length / 2, h1: p.length / 2 }; } },
+  theosphere: { label: 'Sphere from numbers', count: [0, 0], params: { ...AT, diameter: ['Diameter', 10] }, solve: (_, p) => { need(p.diameter > 0, 'the diameter must be more than zero'); return { kind: 'sphere', p: XYZ(p), r: p.diameter / 2 }; } },
 };
 
 export const isMeasured = (f) => !f.op;
@@ -181,6 +285,7 @@ export function geometryOf(project, id, busy = new Set()) {
 }
 export const tryGeometry = (project, id) => { try { return { geometry: geometryOf(project, id) }; } catch (e) { return { error: e.message }; } };
 
+export const ORDERED = ['project', 'parallel', 'perpendicular', 'rotate', 'mirror'];
 // Every construction that works for the chosen features, in both orders where the order matters.
 export function possibleConstructions(project, ids) {
   const gs = ids.map((id) => tryGeometry(project, id).geometry); const out = [];
@@ -188,7 +293,7 @@ export function possibleConstructions(project, ids) {
   for (const [op, o] of Object.entries(OPS)) {
     if (ids.length < o.count[0] || ids.length > o.count[1]) continue;
     const params = Object.fromEntries(Object.entries(o.params || {}).map(([k, v]) => [k, v[1]]));
-    const orders = ['project', 'parallel', 'perpendicular'].includes(op) ? [[0, 1], [1, 0]] : [ids.map((_, i) => i)];
+    const orders = ORDERED.includes(op) && ids.length === 2 ? [[0, 1], [1, 0]] : [ids.map((_, i) => i)];
     for (const order of orders) { try { const g = o.solve(order.map((i) => gs[i]), params); if (g.p.every(Number.isFinite)) out.push({ op, from: order.map((i) => ids[i]), kind: g.kind, params }); } catch { /* not for these features */ } }
   }
   return out;
@@ -206,8 +311,8 @@ export function rootFaces(project, id) { // the CAD faces behind a feature, also
 
 // ---------------------------------------------------------------- characteristics
 const ROUND = ['circle', 'cylinder', 'sphere'];
-const ANY_DIR = ['plane', 'line', 'cylinder', 'cone', 'circle'];
-const PLACE = ['point', 'circle', 'sphere', 'cylinder', 'cone', 'line', 'plane'];
+const ANY_DIR = ['plane', 'line', 'cylinder', 'cone', 'circle', 'slot'];
+const PLACE = ['point', 'circle', 'sphere', 'cylinder', 'cone', 'line', 'plane', 'slot', 'ellipse'];
 // on: geometry it can be built on. two: needs a second feature. datum: 'none' | 'optional' | 'required'.
 export const CHARS = {
   diameter: { label: 'Diameter', symbol: 'Ø', code: 'DIA', on: ROUND },
@@ -215,27 +320,30 @@ export const CHARS = {
   distance: { label: 'Distance', symbol: '↔', code: 'DIST', on: PLACE, two: true },
   angle: { label: 'Angle between', symbol: '∡', code: 'ANG', on: ANY_DIR, two: true },
   coneangle: { label: 'Cone angle', symbol: '∠', code: 'CANG', on: ['cone'] },
-  x: { label: 'X position', symbol: '', code: 'X', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
-  y: { label: 'Y position', symbol: '', code: 'Y', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
-  z: { label: 'Z position', symbol: '', code: 'Z', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
+  width: { label: 'Slot width', symbol: '⇔', code: 'WID', on: ['slot'] },
+  length: { label: 'Length', symbol: '⟷', code: 'LEN', on: ['slot', 'line'] },
+  x: { label: 'X position', symbol: '', code: 'X', on: PLACE.filter((k) => k !== 'cone') },
+  y: { label: 'Y position', symbol: '', code: 'Y', on: PLACE.filter((k) => k !== 'cone') },
+  z: { label: 'Z position', symbol: '', code: 'Z', on: PLACE.filter((k) => k !== 'cone') },
 };
+CHARS.formula = { label: 'Calculated value', symbol: 'ƒ', code: 'CALC', on: [], calc: true };
 const GDT_ON = {
-  position: [['circle', 'cylinder', 'sphere', 'point'], 'POS'], flatness: [['plane'], 'FLAT'], straightness: [['line', 'cylinder'], 'STR'],
+  position: [['circle', 'cylinder', 'sphere', 'point', 'slot'], 'POS'], flatness: [['plane'], 'FLAT'], straightness: [['line', 'cylinder'], 'STR'],
   circularity: [['circle', 'cylinder', 'sphere'], 'RND'], cylindricity: [['cylinder'], 'CYLT'], perpendicularity: [['plane', 'line', 'cylinder', 'cone'], 'PERP'],
   parallelism: [['plane', 'line', 'cylinder', 'cone'], 'PAR'], angularity: [['plane', 'line', 'cylinder', 'cone'], 'ANGL'],
   line_profile: [['curve', 'line'], 'LPRF'], surface_profile: [['plane', 'surface', 'curve', 'point'], 'SPRF'],
-  concentricity: [['circle', 'cylinder', 'sphere'], 'CONC'], coaxiality: [['cylinder', 'circle', 'cone', 'line'], 'COAX'], symmetry: [['plane', 'line', 'point'], 'SYM'],
+  concentricity: [['circle', 'cylinder', 'sphere'], 'CONC'], coaxiality: [['cylinder', 'circle', 'cone', 'line'], 'COAX'], symmetry: [['plane', 'line', 'point', 'slot'], 'SYM'],
   circular_runout: [['circle', 'cylinder', 'plane'], 'CRUN'], total_runout: [['cylinder', 'plane'], 'TRUN'],
 };
 for (const [k, label, symbol, datum] of GDT_KINDS) CHARS[k] = { label, symbol, datum, gdt: true, on: GDT_ON[k][0], code: GDT_ON[k][1] };
 
 export const newProject = () => ({ version: 1, next: 1, features: [], paths: [], datums: {}, characteristics: [], options: {} });
 export const newId = (project, prefix) => `${prefix}${project.next++}`;
-const TYPE_NAME = { circle: 'Circle', cylinder: 'Cylinder', cone: 'Cone', plane: 'Plane', sphere: 'Sphere', line: 'Line', point: 'Point', curve: 'Curve', surface: 'Surface' };
+const TYPE_NAME = { circle: 'Circle', cylinder: 'Cylinder', cone: 'Cone', plane: 'Plane', sphere: 'Sphere', slot: 'Slot', ellipse: 'Ellipse', line: 'Line', point: 'Point', curve: 'Curve', surface: 'Surface' };
 export const typeName = (k) => TYPE_NAME[k] || k;
-export function freeName(project, kind) {
-  let i = 1; while (project.features.some((f) => f.name === `${typeName(kind)}_${i}`)) i++;
-  return `${typeName(kind)}_${i}`;
+export function freeName(project, kind, base = typeName(kind)) {
+  const used = new Set(project.features.map((f) => f.name)); let i = 1; while (used.has(`${base}_${i}`)) i++;
+  return `${base}_${i}`;
 }
 export function addFeature(project, f) {
   const out = { id: newId(project, 'F'), name: freeName(project, f.geometry?.kind || f.kind), ...f }; delete out.kind;
@@ -246,7 +354,7 @@ export function construct(project, { op, from, params }) {
   return addFeature(project, { type: g.kind, kind: g.kind, op, from: [...from], params: { ...params } });
 }
 export const newCharacteristic = (project, kind, extra = {}) => {
-  const c = { id: newId(project, 'C'), kind, name: '', balloon: null, features: [], features2: [], nominal: '', tolerance: '', axis: 'auto', text: '', reviewed: true,
+  const c = { id: newId(project, 'C'), kind, name: '', balloon: null, features: [], features2: [], nominal: '', tolerance: '', axis: 'auto', text: '', reviewed: true, ...(CHARS[kind].calc ? { expr: '' } : {}),
     gdt: CHARS[kind].gdt ? { value: '', dia: ['position', 'concentricity', 'coaxiality'].includes(kind), mod: null, refs: [] } : null, ...extra };
   project.characteristics.push(c); return c;
 };
@@ -269,14 +377,26 @@ const angleOf = (a, b) => { // drawings usually give the angle between a plane a
   const c = Math.min(1, Math.abs(dot(dirOf(a), dirOf(b)))); const t = Math.acos(c) * DEG;
   return (a.kind === 'plane') !== (b.kind === 'plane') ? 90 - t : t;
 };
+function formulaValue(project, c, busy = new Set()) {
+  if (busy.has(c.id)) throw new Error('the formula uses itself'); const next = new Set(busy).add(c.id);
+  return evaluate(c.expr, (name) => {
+    const [head, part] = name.split('.');
+    if (part) { const f = project.features.find((x) => x.name.toLowerCase() === head.toLowerCase()); const g = f && tryGeometry(project, f.id).geometry; if (!g) throw new Error(`there is no feature "${head}"`); return { x: g.p[0], y: g.p[1], z: g.p[2], r: g.r, d: g.r === undefined ? undefined : 2 * g.r, a: g.angle, w: g.width, l: g.length }[part.toLowerCase()]; }
+    const o = project.characteristics.find((x) => charName(x).toLowerCase() === name.toLowerCase()); if (!o) throw new Error(`there is no characteristic "${name}"`);
+    if (o.kind === 'formula') return formulaValue(project, o, next); return CHARS[o.kind].gdt ? 0 : cadValue(project, o, next); // a perfect part has no form or position error
+  });
+}
 // The value in the CAD model, or null for form and position tolerances.
-export function cadValue(project, c) {
+export function cadValue(project, c, busy = new Set()) {
+  if (c.kind === 'formula') { try { return formulaValue(project, c, busy); } catch { return null; } }
   const [a, b] = [c.features[0], c.features2[0]].map((id) => (id ? tryGeometry(project, id).geometry : null));
   if (!a) return null;
   if (c.kind === 'diameter') return a.r === undefined ? null : a.r * 2;
   if (c.kind === 'radius') return a.r ?? null;
   if (c.kind === 'coneangle') return a.angle ?? null;
-  if ('xyz'.includes(c.kind)) return a.p?.['xyz'.indexOf(c.kind)] ?? null;
+  if (c.kind === 'width') return a.width ?? null;
+  if (c.kind === 'length') return a.kind === 'line' ? len(sub(a.b, a.a)) : a.length ?? null;
+  if (['x', 'y', 'z'].includes(c.kind)) return a.p?.['xyz'.indexOf(c.kind)] ?? null;
   if (!b || !a.p || !b.p) return null;
   if (c.kind === 'distance') return distanceBetween(a, b, c.axis).value;
   if (c.kind === 'angle') return dirOf(a) && dirOf(b) ? angleOf(a, b) : null;
@@ -284,7 +404,7 @@ export function cadValue(project, c) {
 }
 export function checkCharacteristic(project, c) { // plain messages; empty when it is complete
   const out = []; const spec = CHARS[c.kind]; const all = [...c.features, ...(spec.two ? c.features2 : [])];
-  if (!c.features.length) out.push('choose a feature');
+  if (spec.calc) { try { formulaValue(project, c); } catch (e) { out.push(e.message); } } else if (!c.features.length) out.push('choose a feature');
   if (spec.two && !c.features2.length) out.push('choose the second feature');
   for (const id of all) {
     const f = featureById(project, id); const { geometry: g, error } = tryGeometry(project, id);
@@ -340,7 +460,7 @@ export function importLinks(project, links, datums, split, make) {
     if (kind === 'linear') kind = 'distance';
     if (kind === 'angle' && a.length === 1 && featureById(project, a[0]).type === 'cone') kind = 'coneangle';
     if (['angle', 'distance'].includes(kind) && !b.length && a.length === 2) [a, b] = [[a[0]], [a[1]]];
-    if (!CHARS[kind]) continue;
+    if (!CHARS[kind] || CHARS[kind].calc) continue;
     newCharacteristic(project, kind, { balloon: n, features: a, features2: b, nominal: L.nominal || '', tolerance: L.tolerance || '', text: L.text_on_drawing || L.text || '', reviewed: L.reviewed !== false,
       ...(CHARS[kind].gdt ? { gdt: { value: String(L.gdt.value ?? ''), dia: Boolean(L.gdt.dia), mod: L.gdt.mod || null, refs: (L.gdt.refs || []).filter(Boolean) } } : {}) });
     added++;
