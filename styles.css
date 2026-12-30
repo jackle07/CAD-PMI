@@ -412,3 +412,4 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .ctx-icon { width: 15px; text-align: center; flex: none; } .ctx-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ctx-key { opacity: .65; font-size: 11px; }
 .ctx-sep { height: 1px; margin: 4px 6px; background: var(--border); } .ctx-head { padding: 4px 8px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-feature.multi { border-color: #facc15; background: rgba(250,204,21,.07); } .mp-off { opacity: .5; }
+.btn-icon { padding: 6px 10px; font-size: 15px; line-height: 1; } .btn:disabled { opacity: .4; cursor: default; }

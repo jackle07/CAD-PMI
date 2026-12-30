@@ -18,6 +18,7 @@ const S = {
   model: null, pdf: null, pdfEntry: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null, lastProject: null,
 };
 S.steps.set(`${SAMPLE}.stp`, { name: `${SAMPLE}.stp`, sample: true, size: 0 });
+S.steps.set('example', { name: `${SAMPLE}.stp`, path: 'example', sample: true, example: true, size: 0 }); // the same part, already linked
 S.pdfs.set(`${SAMPLE}.pdf`, { name: `${SAMPLE}.pdf`, sample: true, size: 0 });
 
 class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -72,24 +73,25 @@ function startJob(run) {
 // ---------------------------------------------------------------- the work on the open model
 // Nothing is kept in the browser: a refresh starts with the sample again, and work is kept in project files.
 function readWork(entry) { // the work stays with its model while the page is open, also when the mesh quality changes
-  entry.work ||= entry.sample
+  entry.work ||= entry.example
     ? { links: structuredClone(entry.links.links), datums: structuredClone(entry.links.datums), pmi: {}, measure: null }
     : { links: {}, datums: {}, pmi: {}, measure: null };
   const { links, datums, pmi } = entry.work;
   return { links, datums, pmi };
 }
-export const work = { unsaved: false, onChange: () => {} };
+export const work = { unsaved: false, onChange: () => {}, onEdit: () => {} };
 function setUnsaved(v) { if (work.unsaved !== v) { work.unsaved = v; work.onChange(v); } }
 function save() {
   S.lastExport = null;
   if (S.model) Object.assign(S.model.entry.work, { links: S.links, datums: S.datums, pmi: S.pmi });
   setUnsaved(true);
+  work.onEdit();
 }
 // Features, paths and characteristics of the open model, for studio-ui.js.
 export const measureStore = {
   read: () => S.model?.entry.work.measure || null,
   write: (data) => { if (S.model?.entry.work && data) S.model.entry.work.measure = data; },
-  changed: () => setUnsaved(true),
+  changed: () => { setUnsaved(true); work.onEdit(); },
 };
 const faceMap = () => (S.model ? S.model.meta.faces : null);
 function project() {
@@ -113,7 +115,7 @@ async function loadModel({ path, quality }, tick) {
   const entry = S.steps.get(path) || fail(404, `File not found: ${path}`);
   entry.key ||= `${entry.name}#${nextId++}`;
   const meshKey = `${entry.key}:${quality}`;
-  if (entry.sample) entry.links ||= await (await grab(`${SAMPLE}.links.json`)).json();
+  if (entry.example) entry.links ||= await (await grab(`${SAMPLE}.links.json`)).json();
   let mesh = S.meshes.get(meshKey);
   let cached = Boolean(mesh);
   if (!mesh && entry.sample && quality === 'medium') {
@@ -238,7 +240,7 @@ async function importLinks(b) { // replaces the links, datums, features and call
 }
 let openedProject = null;
 const ids = (a) => [...new Set((a || []).map(Number))].sort((x, y) => x - y);
-const listing = (m) => [...m.values()].map((e) => ({ name: e.name, path: e.path || e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
+const listing = (m) => [...m.values()].filter((e) => !e.example).map((e) => ({ name: e.name, path: e.path || e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
 
 const routes = [
   ['GET', /^\/api\/meta\/gdt$/, () => ({ kinds: GDT_KINDS.map(([id, label, symbol, datums]) => ({ id, label, symbol, datums })) })],
@@ -278,6 +280,12 @@ const routes = [
   ['POST', /^\/api\/project\/open$/, (_, b) => startJob(async (tick, job) => { openedProject = await openProject(b.get('file'), tick, job); return {}; })],
   ['POST', /^\/api\/project\/use$/, () => { const use = openedProject || fail(400, 'Open a project file first'); openedProject = null; return use(); }],
   ['GET', /^\/api\/project$/, project],
+  ['POST', /^\/api\/project\/restore$/, (_, b) => { // undo and redo
+    if (!S.model) fail(400, 'Load a STEP model first');
+    Object.assign(S, { links: b.links, datums: b.datums, pmi: b.pmi });
+    save();
+    return project();
+  }],
   ['GET', /^\/api\/project\/validate$/, () => ({ issues: validateLinks(S.links, S.datums, faceMap()) })],
   ['POST', /^\/api\/project\/link$/, (_, b) => {
     if (!S.model) fail(400, 'Load a STEP model first');
@@ -335,4 +343,4 @@ export const pageUrl = (p) => S.pdf.pageUrl(p);
 export const downloadCsv = () => download('balloon_links.csv', new Blob([`\uFEFF${formatLinksCsv(S.links, S.datums)}`], { type: 'text/csv' }));
 export const downloadStep = () => { if (S.lastExport) download(S.lastExport.name, S.lastExport.blob); };
 export const downloadProject = () => { if (S.lastProject) download(S.lastProject.name, S.lastProject.blob); S.lastProject = null; };
-export const samplePaths = { step: `${SAMPLE}.stp`, pdf: `${SAMPLE}.pdf` };
+export const samplePaths = { example: 'example', step: `${SAMPLE}.stp`, pdf: `${SAMPLE}.pdf` };
