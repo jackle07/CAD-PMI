@@ -42,4 +42,5 @@ Serve this folder with any static web server, for example `python -m http.server
 
 - [opencascade.js](https://github.com/donalffons/opencascade.js) 2.0.0-beta.b5ff984, LGPL-2.1, unmodified, in `vendor/opencascade`
 - [PDF.js](https://github.com/mozilla/pdf.js) 6.5.438, Apache-2.0, in `vendor/pdfjs`
+- [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1, MIT, in `vendor/pdf-lib` (writes the balloons into the drawing)
 - [three.js](https://github.com/mrdoob/three.js) r170, MIT, in `vendor`
