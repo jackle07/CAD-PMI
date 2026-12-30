@@ -214,18 +214,18 @@ function buildFaceRanges(faceIds) {
   return ranges;
 }
 
+// One vertex color as four bytes in a single number (red first in memory).
+const colorWord = (rgb) => (0xff000000 | (Math.round(rgb[2] * 255) << 16) | (Math.round(rgb[1] * 255) << 8) | Math.round(rgb[0] * 255)) >>> 0;
+
 function paintFace(faceId, rgb, isBase = false) {
   if (!state.meshObj) return;
   const ranges = state.faceVertexRanges.get(faceId);
   if (!ranges) return;
   const colAttr = state.meshObj.geometry.getAttribute('color');
-  const arr = colAttr.array;
+  const word = colorWord(rgb);
   for (const [start, count] of ranges) {
-    for (let i = start; i < start + count; i++) {
-      arr[i * 3] = rgb[0];
-      arr[i * 3 + 1] = rgb[1];
-      arr[i * 3 + 2] = rgb[2];
-    }
+    state.colorWords.fill(word, start, start + count);
+    colAttr.addUpdateRange(start * 4, count * 4); // send only this face to the graphics card, not the whole part
   }
   colAttr.needsUpdate = true;
   if (isBase) state.paintedFaces.delete(faceId);
@@ -362,13 +362,8 @@ async function loadMeshBinary() {
     state.faceVertexRanges = buildFaceRanges(fids);
   }
 
-  const colors = new Float32Array(nVerts * 3);
-  for (let i = 0; i < nVerts; i++) {
-    colors[i * 3] = COL_BASE[0];
-    colors[i * 3 + 1] = COL_BASE[1];
-    colors[i * 3 + 2] = COL_BASE[2];
-  }
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  state.colorWords = new Uint32Array(nVerts).fill(colorWord(COL_BASE));
+  geom.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(state.colorWords.buffer), 4, true));
   geom.computeBoundingBox();
   geom.computeBoundingSphere();
 
