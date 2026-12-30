@@ -302,12 +302,70 @@ export function possibleConstructions(project, ids) {
 export function dependents(project, id) {
   return [...project.features.filter((f) => f.from?.includes(id)).map((f) => f.name),
     ...project.characteristics.filter((c) => [...c.features, ...c.features2].includes(id)).map((c) => charLabel(c)),
-    ...Object.entries(project.datums).filter(([, d]) => d.featureId === id).map(([l]) => `Datum ${l}`)];
+    ...Object.entries(project.datums).filter(([, d]) => d.featureId === id).map(([l]) => `Datum ${l}`), ...(project.systems || []).filter((x) => systemFeatures(x).includes(id)).map((x) => `coordinate system ${x.name}`)];
+}
+// Everything that has to go or change when these features are deleted. Characteristics on several features only lose the deleted ones.
+export function removal(project, ids) {
+  const gone = new Set(ids); let n; do { n = gone.size; for (const f of project.features) if (f.from?.some((x) => gone.has(x))) gone.add(f.id); } while (gone.size > n);
+  const chars = []; const shorter = [];
+  for (const c of project.characteristics) {
+    const all = [...c.features, ...c.features2]; if (!all.some((x) => gone.has(x))) continue;
+    if (!CHARS[c.kind].two && c.features.some((x) => !gone.has(x))) shorter.push(c); else chars.push(c);
+  }
+  return { features: project.features.filter((f) => gone.has(f.id)), chars, shorter, datums: Object.keys(project.datums).filter((l) => gone.has(project.datums[l].featureId)), systems: (project.systems || []).filter((x) => systemFeatures(x).some((f) => gone.has(f))) };
 }
 export function rootFaces(project, id) { // the CAD faces behind a feature, also through constructions
   const f = featureById(project, id); if (!f) return [];
   return [...new Set(f.op ? f.from.flatMap((x) => rootFaces(project, x)) : f.faces)];
 }
+
+// ---------------------------------------------------------------- coordinate systems
+// The way CMM software sets a base alignment: one feature gives the first direction, a second one turns the part around it,
+// and each of X, Y and Z gets its zero from a feature. Geometry is always stored in the CAD system; a frame converts it.
+// system: { id, name, spatial: { featureId, axis: '+Z' }, planar: { featureId, axis: '+X' }, origin: { x, y, z: featureId or '' }, shift: [x, y, z], turn }
+const unitAxis = (k) => [0, 1, 2].map((i) => (i === k ? 1 : 0)); const axisIndex = (a) => 'XYZ'.indexOf(a[1]); const axisSign = (a) => (a[0] === '-' ? -1 : 1);
+export const SYSTEM_DIR = ['plane', 'line', 'cylinder', 'cone', 'circle', 'slot']; export const SYSTEM_ZERO = ['plane', 'line', 'cylinder', 'cone', 'point', 'circle', 'sphere', 'slot', 'ellipse'];
+const zeroOf = (g, k) => { // n and p of the plane n.x = n.p that this geometry fixes along the direction k; null when it does not fix it
+  if (g.kind === 'plane') return Math.abs(dot(g.d, k)) > 0.1 ? { n: g.d, p: g.p } : null;
+  if (['line', 'cylinder', 'cone'].includes(g.kind)) { const n = sub(k, g.d.map((v) => v * dot(g.d, k))); return len(n) > 0.1 ? { n: unit(n), p: g.p } : null; }
+  return { n: k, p: g.p };
+};
+export function systemFrame(project, sys) { // { o, x, y, z } in CAD coordinates; throws a plain message when it is not complete
+  const g = (id) => { const f = featureById(project, id); need(f, 'one of its features no longer exists'); return geometryOf(project, id); };
+  need(sys.spatial?.featureId, 'choose the feature for the first direction'); const d1 = dirOf(g(sys.spatial.featureId)); need(d1, 'the first direction needs a plane or an axis');
+  const k1 = axisIndex(sys.spatial.axis); const ax = []; ax[k1] = d1.map((v) => v * axisSign(sys.spatial.axis));
+  let k2; let d2;
+  if (sys.planar?.featureId) {
+    k2 = axisIndex(sys.planar.axis); d2 = dirOf(g(sys.planar.featureId)); need(d2, 'the second direction needs a plane or an axis'); d2 = d2.map((v) => v * axisSign(sys.planar.axis));
+    need(k2 !== k1, 'the two directions are set to the same axis');
+  } else { k2 = [0, 1, 2].filter((k) => k !== k1).sort((a, b) => Math.abs(ax[k1][a]) - Math.abs(ax[k1][b]))[0]; d2 = unitAxis(k2); }
+  const flat = sub(d2, ax[k1].map((v) => v * dot(d2, ax[k1]))); need(len(flat) > 0.05, 'the second feature points the same way as the first. Choose one that crosses it, for example a line through two holes');
+  ax[k2] = unit(flat); const k3 = 3 - k1 - k2; ax[k3] = cross(ax[(k3 + 1) % 3], ax[(k3 + 2) % 3]);
+  if (sys.turn) { const t = sys.turn / DEG; const [i, j] = [(k1 + 1) % 3, (k1 + 2) % 3]; const [a, b] = [ax[i], ax[j]]; ax[i] = add(a.map((v) => v * Math.cos(t)), b, Math.sin(t)); ax[j] = add(b.map((v) => v * Math.cos(t)), a, -Math.sin(t)); }
+  const rows = [0, 1, 2].map((k) => { const id = sys.origin?.['xyz'[k]]; if (!id) return { n: ax[k], p: [0, 0, 0] }; const z = zeroOf(g(id), ax[k]); need(z, `${featureById(project, id).name} runs along ${'XYZ'[k]}, so it cannot give the zero of ${'XYZ'[k]}`); return z; });
+  const [a, b, c] = rows.map((q) => q.n); const v = rows.map((q) => dot(q.n, q.p)); const det = dot(a, cross(b, c)); need(Math.abs(det) > 1e-3, 'the zero features do not fix one point');
+  let o = [0, 1, 2].map((i) => (v[0] * cross(b, c)[i] + v[1] * cross(c, a)[i] + v[2] * cross(a, b)[i]) / det);
+  (sys.shift || []).forEach((e, k) => { o = add(o, ax[k], Number(e) || 0); });
+  return { o, x: ax[0], y: ax[1], z: ax[2] };
+}
+export const toFrame = (f, p) => { if (!f) return p; const w = sub(p, f.o); return [dot(w, f.x), dot(w, f.y), dot(w, f.z)]; };
+export const dirToFrame = (f, d) => (f ? [dot(d, f.x), dot(d, f.y), dot(d, f.z)] : d);
+export const systemById = (project, id) => (project.systems || []).find((x) => x.id === id) || null;
+// The system a characteristic is reported in: its own choice, or the project's. null is the CAD system.
+export const systemOf = (project, c) => { const id = c?.system || project.system; return id && id !== 'cad' ? systemById(project, id) : null; };
+export const frameOf = (project, c) => { const s = systemOf(project, c); return s ? systemFrame(project, s) : null; };
+export const tryFrame = (project, c) => { try { return { frame: frameOf(project, c) }; } catch (e) { return { frame: null, error: e.message }; } };
+const nearest = (d) => { const k = [0, 1, 2].reduce((m, i) => (Math.abs(d[i]) > Math.abs(d[m]) ? i : m), 0); return { k, axis: `${d[k] < 0 ? '-' : '+'}${'XYZ'[k]}` }; };
+// A system from features in order of importance, as datums A, B and C work. The axes stay close to the CAD axes.
+export function systemFrom(ids, project, name) {
+  const gs = ids.map((id) => ({ id, g: geometryOf(project, id) })); const first = gs[0]; const d1 = dirOf(first.g); need(d1, 'the first one must be a plane or an axis'); const a1 = nearest(d1);
+  const second = gs.slice(1).find((x) => dirOf(x.g) && Math.abs(dot(dirOf(x.g), d1)) < 0.9); let planar = { featureId: '', axis: '+X' };
+  if (second) { const q = dirOf(second.g); const flat = sub(q, d1.map((v) => v * dot(q, d1))); flat[a1.k] = 0; planar = { featureId: second.id, axis: nearest(flat).axis }; } else planar.axis = a1.k === 0 ? '+Y' : '+X';
+  const sys = { id: '', name, spatial: { featureId: first.id, axis: a1.axis }, planar, origin: { x: '', y: '', z: '' }, shift: [0, 0, 0], turn: 0 }; const f = systemFrame(project, sys);
+  for (const k of ['x', 'y', 'z']) { const hit = gs.find((x) => { const z = SYSTEM_ZERO.includes(x.g.kind) && zeroOf(x.g, f[k]); return z && Math.abs(dot(z.n, f[k])) > 0.7; }); sys.origin[k] = hit?.id || ''; }
+  systemFrame(project, sys); return sys;
+}
+export const systemFeatures = (sys) => [...new Set([sys.spatial?.featureId, sys.planar?.featureId, ...Object.values(sys.origin || {})].filter(Boolean))];
 
 // ---------------------------------------------------------------- characteristics
 const ROUND = ['circle', 'cylinder', 'sphere'];
@@ -337,7 +395,7 @@ const GDT_ON = {
 };
 for (const [k, label, symbol, datum] of GDT_KINDS) CHARS[k] = { label, symbol, datum, gdt: true, on: GDT_ON[k][0], code: GDT_ON[k][1] };
 
-export const newProject = () => ({ version: 1, next: 1, features: [], paths: [], datums: {}, characteristics: [], options: {} });
+export const newProject = () => ({ version: 1, next: 1, features: [], paths: [], datums: {}, characteristics: [], options: {}, systems: [], system: null });
 export const newId = (project, prefix) => `${prefix}${project.next++}`;
 const TYPE_NAME = { circle: 'Circle', cylinder: 'Cylinder', cone: 'Cone', plane: 'Plane', sphere: 'Sphere', slot: 'Slot', ellipse: 'Ellipse', line: 'Line', point: 'Point', curve: 'Curve', surface: 'Surface' };
 export const typeName = (k) => TYPE_NAME[k] || k;
@@ -373,6 +431,8 @@ export function distanceBetween(a, b, axis = 'auto') {
   const i = dir.findIndex((v) => Math.abs(v) > 0.99999);
   return { value: Math.abs(dot(w, dir)), axis: i >= 0 ? 'XYZ'[i] : null, dir, straight: Math.abs(Math.abs(dot(w, dir)) - len(w)) < 1e-3 };
 }
+export const inFrame = (f, g) => (f && g.p ? { ...g, p: toFrame(f, g.p), ...(g.d ? { d: dirToFrame(f, g.d) } : {}) } : g);
+export const usesSystem = (c) => ['x', 'y', 'z', 'formula'].includes(c.kind) || (c.kind === 'distance' && ['X', 'Y', 'Z'].includes(c.axis));
 const angleOf = (a, b) => { // drawings usually give the angle between a plane and an axis from the surface
   const c = Math.min(1, Math.abs(dot(dirOf(a), dirOf(b)))); const t = Math.acos(c) * DEG;
   return (a.kind === 'plane') !== (b.kind === 'plane') ? 90 - t : t;
@@ -381,7 +441,7 @@ function formulaValue(project, c, busy = new Set()) {
   if (busy.has(c.id)) throw new Error('the formula uses itself'); const next = new Set(busy).add(c.id);
   return evaluate(c.expr, (name) => {
     const [head, part] = name.split('.');
-    if (part) { const f = project.features.find((x) => x.name.toLowerCase() === head.toLowerCase()); const g = f && tryGeometry(project, f.id).geometry; if (!g) throw new Error(`there is no feature "${head}"`); return { x: g.p[0], y: g.p[1], z: g.p[2], r: g.r, d: g.r === undefined ? undefined : 2 * g.r, a: g.angle, w: g.width, l: g.length }[part.toLowerCase()]; }
+    if (part) { const f = project.features.find((x) => x.name.toLowerCase() === head.toLowerCase()); const g = f && tryGeometry(project, f.id).geometry; if (!g) throw new Error(`there is no feature "${head}"`); const at = g.p && toFrame(frameOf(project, c), g.p); return { x: at?.[0], y: at?.[1], z: at?.[2], r: g.r, d: g.r === undefined ? undefined : 2 * g.r, a: g.angle, w: g.width, l: g.length }[part.toLowerCase()]; }
     const o = project.characteristics.find((x) => charName(x).toLowerCase() === name.toLowerCase()); if (!o) throw new Error(`there is no characteristic "${name}"`);
     if (o.kind === 'formula') return formulaValue(project, o, next); return CHARS[o.kind].gdt ? 0 : cadValue(project, o, next); // a perfect part has no form or position error
   });
@@ -396,14 +456,16 @@ export function cadValue(project, c, busy = new Set()) {
   if (c.kind === 'coneangle') return a.angle ?? null;
   if (c.kind === 'width') return a.width ?? null;
   if (c.kind === 'length') return a.kind === 'line' ? len(sub(a.b, a.a)) : a.length ?? null;
-  if (['x', 'y', 'z'].includes(c.kind)) return a.p?.['xyz'.indexOf(c.kind)] ?? null;
+  const { frame, error } = tryFrame(project, c); if (error && usesSystem(c)) return null;
+  if (['x', 'y', 'z'].includes(c.kind)) return a.p ? toFrame(frame, a.p)['xyz'.indexOf(c.kind)] : null;
   if (!b || !a.p || !b.p) return null;
-  if (c.kind === 'distance') return distanceBetween(a, b, c.axis).value;
+  if (c.kind === 'distance') return distanceBetween(inFrame(frame, a), inFrame(frame, b), c.axis).value;
   if (c.kind === 'angle') return dirOf(a) && dirOf(b) ? angleOf(a, b) : null;
   return null;
 }
 export function checkCharacteristic(project, c) { // plain messages; empty when it is complete
   const out = []; const spec = CHARS[c.kind]; const all = [...c.features, ...(spec.two ? c.features2 : [])];
+  if (usesSystem(c)) { const { error } = tryFrame(project, c); if (error) out.push(`the coordinate system ${systemOf(project, c).name} is not complete: ${error}`); else if (c.system && c.system !== 'cad' && !systemById(project, c.system)) out.push('its coordinate system no longer exists'); }
   if (spec.calc) { try { formulaValue(project, c); } catch (e) { out.push(e.message); } } else if (!c.features.length) out.push('choose a feature');
   if (spec.two && !c.features2.length) out.push('choose the second feature');
   for (const id of all) {
@@ -472,7 +534,9 @@ export function importLinks(project, links, datums, split, make) {
 // One flat view for the PMI views and the CAD export. pathLine(path, feature) -> [[x, y, z], ...]
 export function resolveProject(project, pathLine = () => []) {
   const ok = (id) => !tryGeometry(project, id).error;
+  const systems = (project.systems || []).map((x) => { try { return { id: x.id, name: x.name, active: x.id === project.system, frame: systemFrame(project, x) }; } catch { return null; } }).filter(Boolean);
   return {
+    systems,
     characteristics: project.characteristics.map((c) => ({ id: c.id, kind: c.kind, name: charName(c), complete: !checkCharacteristic(project, c).filter((m) => !m.startsWith('the CAD value')).length, ...toLink(project, c), features: c.features, features2: c.features2 })),
     datums: Object.fromEntries(Object.entries(project.datums).filter(([, d]) => ok(d.featureId)).map(([l, d]) => [l, { featureId: d.featureId, faces: rootFaces(project, d.featureId) }])),
     features: project.features.filter((f) => ok(f.id)).map((f) => ({ id: f.id, name: f.name, type: f.type, constructed: Boolean(f.op), faces: rootFaces(project, f.id), geometry: geometryOf(project, f.id) })),

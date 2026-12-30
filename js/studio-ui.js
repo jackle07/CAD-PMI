@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { DEFAULTS, assignNames, buildPlan, featureShape, groupOf, importOld, measuredGeometry, pathPoints, splitFeatures, toCsv, toDmis } from './measure-plan.js';
 import { KINDS, recognize } from './recognize.js';
 import { FORMULA_WORDS } from './formula.js';
-import { CHARS, OPS, ORDERED, addFeature, cadValue, charLabel, charName, checkCharacteristic, construct, dependents, featureById, freeName, newCharacteristic, newId, newProject, perp, possibleConstructions, resolveProject, rootFaces, toLink, tryGeometry, typeName, cross, add, sub, dot, len } from './project-model.js';
+import { ask, closeMenu, showMenu } from './context-menu.js';
+import { CHARS, OPS, ORDERED, addFeature, cadValue, charLabel, charName, checkCharacteristic, construct, dependents, featureById, freeName, newCharacteristic, newId, newProject, perp, possibleConstructions, removal, resolveProject, rootFaces, toLink, tryGeometry, typeName, cross, add, sub, dot, len } from './project-model.js';
 
 const MESH_TOL = { draft: 1, medium: 0.3, high: 0.1 };
 const MAKE = { // features made by clicking one spot or more
@@ -27,7 +28,7 @@ const MODS = { '': 'None', M: 'Ⓜ Maximum material', L: 'Ⓛ Least material', F
 const LETTERS = [...'ABCDEFGH'];
 const COLOR = { sel: 0xfacc15, path: 0x22d3ee, built: 0xc084fc, ghost: 0xf472b6 };
 
-export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {} }) {
+export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {}, showOnDrawing = null, showCallout = null }) {
   // remember: keep the project in this browser between visits, with save and load buttons in the Program tab. Otherwise the app saves it through saveData and loadData.
   const panel = Object.fromEntries(['features', 'chars', 'program'].map((k) => [k, document.getElementById(`tab-${k}`)]));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -36,6 +37,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   let picks = [];                    // clicked faces that are not a feature yet
   let tool = null;                   // { kind, fid } fid is set when it draws an extra path on a feature
   let pts = [];                      // points clicked for the tool
+  let csel = [];                     // characteristics chosen together with Ctrl or Shift
   let cur = null; let slot = 1;      // the open characteristic, and which of its features a click fills
   let balloon = null; let prefill = null; // a clicked balloon that has no characteristic yet
   let plan = null; let busy = false; let showMoves = true; let query = '';
@@ -90,7 +92,9 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   async function open() {
     const id = modelId(); if (!id || !state.triRanges) return false;
     if (projectId !== id || pending !== undefined) {
-      projectId = id; project = newProject(); sel = []; picks = []; cur = null; plan = null; balloon = null; found = null; finding = false; limit = LONG; stop(); shapes.clear(); Object.keys(info).forEach((k) => delete info[k]);
+      const same = projectId === id; // an undo or a loaded project on the open model keeps the view as it is
+      projectId = id; project = newProject(); picks = []; plan = null; balloon = null; found = null; finding = false; stop(); closeMenu();
+      if (!same) { sel = []; csel = []; cur = null; limit = LONG; shapes.clear(); Object.keys(info).forEach((k) => delete info[k]); }
       const given = pending; pending = undefined;
       try { const old = given !== undefined ? given : remember ? JSON.parse(localStorage.getItem(`cad-pmi-project:${fileId()}`) || 'null') : null; if (old?.version === 1) project = { ...newProject(), ...structuredClone(old) }; } catch { /* start clean */ }
     }
@@ -252,7 +256,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       draw(moves, plan.path, 0xf59e0b, { dots: false }); draw(moves, plan.features.flatMap((f) => f.hits.map((h) => h.p)), 0xfde047, { line: false, size: 5 }); return;
     }
     for (const f of project.features) {
-      const g = geo(f.id); if (!g) continue; const hot = on.has(f.id);
+      const g = geo(f.id); if (!g || (f.hidden && !on.has(f.id))) continue; const hot = on.has(f.id);
       if (f.op || f.at || (hot && ['cylinder', 'cone', 'slot'].includes(g.kind))) draw(layer, outline(g), hot ? COLOR.sel : f.op ? COLOR.built : COLOR.path, { dots: g.kind === 'point', size: hot ? 11 : 8 });
       if (hot || !f.at) for (const p of pathsOf(f.id)) drawPath(layer, p, f, hot ? COLOR.sel : COLOR.path);
       if (hot && on.size <= 12) label(f.name, g.kind === 'circle' ? add(g.p, perp(g.d), g.r) : g.p, '#facc15');
@@ -272,7 +276,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const r = renderer.domElement.getBoundingClientRect(); const at = [e.clientX - r.left, e.clientY - r.top]; let best = null;
     const flat = (p) => { const v = new THREE.Vector3(...p).project(camera); return [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height]; };
     for (const f of project.features) {
-      const g = (f.op || f.at) && geo(f.id); if (!g) continue; const q = outline(g).map(flat);
+      const g = !f.hidden && (f.op || f.at) && geo(f.id); if (!g) continue; const q = outline(g).map(flat);
       for (let i = 0; i < q.length; i++) {
         const a = q[i]; const b = q[i + 1] || a; const d = [b[0] - a[0], b[1] - a[1]]; const k = d[0] ** 2 + d[1] ** 2;
         const t = k ? Math.max(0, Math.min(1, ((at[0] - a[0]) * d[0] + (at[1] - a[1]) * d[1]) / k)) : 0;
@@ -359,7 +363,9 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   });
   window.addEventListener('keydown', (e) => {
     if (!activeTab() || !project || ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName) || document.querySelector('.modal-backdrop:not(.hidden)')) return;
-    if (e.key === 'Escape') { if (tool) stop(); else { sel = []; picks = []; } render(); }
+    if (e.key === 'Escape') { if (tool) stop(); else { sel = []; picks = []; csel = []; } render(); }
+    if (e.key === 'Delete' && !tool && !found) { if (activeTab() === 'features' && sel.length) deleteFeatures([...sel]); else if (activeTab() === 'chars' && (csel.length || cur)) deleteChars(csel.length ? [...csel] : [cur]); }
+    if (e.key === 'F2' && activeTab() === 'features' && sel.length) { e.preventDefault(); focusOn('[data-fname]'); } else if (e.key === 'F2' && activeTab() === 'chars' && current()) { e.preventDefault(); focusOn('[data-k=name]'); }
     if (e.key === 'Enter') { if (tool) finish(); else if (picks.length && activeTab() === 'features') act.create(); }
   });
 
@@ -416,6 +422,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const gs = ids.map(geo); if (!ids.length || gs.some((g) => !g)) return [];
     return Object.keys(CHARS).filter((k) => gs.every((g) => CHARS[k].on.includes(g.kind)) && (!CHARS[k].two || ids.length === 2));
   };
+  const constructLabel = (o) => `${OPS[o.op].label}${ORDERED.includes(o.op) ? ` (${featureById(project, o.from[0]).name} ${{ project: 'onto', rotate: 'around', mirror: 'across' }[o.op] || '→'} ${featureById(project, o.from[1]).name})` : ''}`;
   function featuresHtml() {
     const groups = splitFeatures(picks, info); const options_ = sel.length ? possibleConstructions(project, sel) : []; const kinds = kindsFor(sel);
     const match = project.features.filter((f) => `${f.name} ${f.type}`.toLowerCase().includes(query.toLowerCase())); const shown = match.slice(0, limit); for (const id of sel) { const f = featureById(project, id); if (match.includes(f) && !shown.includes(f)) shown.unshift(f); }
@@ -426,14 +433,14 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       <div class="mp-tools">${Object.entries(MAKE).map(([k, [t]]) => button('make', `${ICON[k]} ${t}`, `data-kind="${k}"`, tool && !tool.fid && tool.kind === k ? 'btn-primary' : '')).join('')}<select class="select mp-mini" id="mp-numbers"><option value="">From numbers...</option>${NUMBERS.map((k) => `<option value="${k}">${OPS[k].label.replace(' from numbers', '')}</option>`).join('')}</select></div>
       ${toolHint()}
       ${picks.length && tool?.kind !== 'faces' ? `<div class="mp-bar"><b>${picks.length} face(s) picked</b><div class="mp-tools">${button('create', groups.length > 1 && asSlot(picks) ? 'Create slot' : groups.length > 1 ? `Create ${groups.length} features` : `Create ${typeName(groups[0]?.type).toLowerCase()}${groups[0]?.dia ? ` Ø${fmt(groups[0].dia)}` : ''}`, '', 'btn-primary')}${groups.length > 1 && groups.every((g) => g.type === 'surface') ? button('createone', 'Create as one surface') : ''}${button('unpick', 'Clear')}</div></div>` : ''}
-      ${sel.length ? `<div class="mp-bar"><b>${sel.length} selected</b>: ${sel.map((id) => esc(featureById(project, id).name)).join(', ')} ${button('unselect', 'Clear')}
+      ${sel.length ? `<div class="mp-bar"><b>${sel.length} selected</b>: ${sel.map((id) => esc(featureById(project, id).name)).join(', ')} ${button('unselect', 'Clear')} ${sel.length > 1 ? button('delfeature', `Delete ${sel.length}`, '', 'btn-danger') : ''}
         <div class="label mt-sm">2. Construct from ${sel.length > 1 ? 'them' : 'it'}</div>
-        <div class="mp-tools">${options_.map((o, i) => button('construct', `${ICON[o.kind]} ${OPS[o.op].label}${ORDERED.includes(o.op) ? ` (${esc(featureById(project, o.from[0]).name)} ${{ project: 'onto', rotate: 'around', mirror: 'across' }[o.op] || '→'} ${esc(featureById(project, o.from[1]).name)})` : ''}`, `data-i="${i}" title="Makes a ${o.kind}"`)).join('') || '<span class="muted-xs">Select more features to construct from. For example, two planes give a line and a middle plane.</span>'}</div>
+        <div class="mp-tools">${options_.map((o, i) => button('construct', `${ICON[o.kind]} ${esc(constructLabel(o))}`, `data-i="${i}" title="Makes a ${o.kind}"`)).join('') || '<span class="muted-xs">Select more features to construct from. For example, two planes give a line and a middle plane.</span>'}</div>
         <div class="label mt-sm">3. Make a characteristic</div>
         <div class="mp-tools">${kinds.map((k) => button('newchar', `${CHARS[k].symbol} ${CHARS[k].label}`.trim(), `data-kind="${k}"`)).join('') || '<span class="muted-xs">Nothing fits all of the selected features</span>'}</div></div>` : ''}
-      <div class="field-row space-between mt-sm"><span class="label">Features (${project.features.length})</span>${project.features.length > 8 ? `<input class="input input-xs" id="mp-find" placeholder="Find" value="${esc(query)}" />` : ''}</div>
+      <div class="field-row space-between mt-sm"><span class="label">Features (${project.features.length}) <span class="muted-xs">Right-click for more</span></span>${project.features.length > 8 ? `<input class="input input-xs" id="mp-find" placeholder="Find" value="${esc(query)}" />` : ''}</div>
       ${shown.map((f) => { const on = sel.includes(f.id); const letter = Object.keys(project.datums).filter((l) => project.datums[l].featureId === f.id); const used = project.characteristics.filter((c) => c.balloon && [...c.features, ...c.features2].includes(f.id)).map((c) => c.balloon);
-    return `<div class="mp-feature ${on ? 'on' : ''}"><div class="mp-row" data-sel="${f.id}"><span class="mp-icon ${f.op ? 'built' : ''}">${ICON[f.type]}</span><span class="mp-grow"><b>${esc(f.name)}</b><span class="muted-xs">${describe(f)}</span></span>${letter.map((l) => `<span class="badge">${l}</span>`).join('')}${used.map((n) => `<span class="mp-balloon">${n}</span>`).join('')}</div>${on && sel[sel.length - 1] === f.id ? featureDetail(f) : ''}</div>`; }).join('') || '<div class="muted-xs">No features yet. Click a hole or a face on the model, or find them automatically.</div>'}${match.length > shown.length ? button('more', `Show more (${match.length - shown.length} left)`) : ''}`;
+    return `<div class="mp-feature ${on ? 'on' : ''} ${f.hidden ? 'mp-off' : ''}"><div class="mp-row" data-sel="${f.id}"><span class="mp-icon ${f.op ? 'built' : ''}">${ICON[f.type]}</span><span class="mp-grow"><b>${esc(f.name)}</b><span class="muted-xs">${describe(f)}</span></span>${letter.map((l) => `<span class="badge">${l}</span>`).join('')}${used.map((n) => `<span class="mp-balloon">${n}</span>`).join('')}</div>${on && sel[sel.length - 1] === f.id ? featureDetail(f) : ''}</div>`; }).join('') || '<div class="muted-xs">No features yet. Click a hole or a face on the model, or find them automatically.</div>'}${match.length > shown.length ? button('more', `Show more (${match.length - shown.length} left)`) : ''}`;
   }
   const kindOptions = (k) => `<optgroup label="Size and place">${Object.entries(CHARS).filter(([, c]) => !c.gdt).map(([id, c]) => `<option value="${id}" ${id === k ? 'selected' : ''}>${c.symbol} ${c.label}</option>`).join('')}</optgroup><optgroup label="GD&amp;T">${Object.entries(CHARS).filter(([, c]) => c.gdt).map(([id, c]) => `<option value="${id}" ${id === k ? 'selected' : ''}>${c.symbol} ${c.label}</option>`).join('')}</optgroup>`;
   function calcHtml(c, at) {
@@ -458,14 +465,20 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const s = CHARS[c.kind]; const cells = s.gdt ? [s.symbol, `${c.gdt.dia ? 'Ø' : ''}${c.gdt.value || '?'}${{ M: ' Ⓜ', L: ' Ⓛ', F: ' Ⓕ', T: ' Ⓣ' }[c.gdt.mod] || ''}`, ...c.gdt.refs.filter(Boolean)] : [`${s.symbol} ${c.nominal || '?'} ${c.tolerance || ''}`.trim()];
     return cells.map((x) => `<span class="fcf-cell">${esc(x)}</span>`).join('');
   }
+  const prefillKind = () => { const p = prefill; const kind = p?.gdt?.kind || (/angle/i.test(p?.dim_type) ? 'angle' : /rad/i.test(p?.dim_type) ? 'radius' : /dia|^$/i.test(p?.dim_type ?? '') ? 'diameter' : 'distance'); return CHARS[kind] ? kind : 'diameter'; };
+  function prefillText() { // what the drawing or the balloon table says about the clicked balloon
+    const p = prefill; const g = p?.gdt; const value = g ? `${CHARS[g.kind]?.symbol || ''} ${g.dia ? 'Ø' : ''}${g.value || ''}${g.mod ? ` (${g.mod})` : ''} ${(g.refs || []).filter(Boolean).join(' ')}` : `${p?.nominal || ''} ${p?.tolerance || ''}`;
+    if (!value.trim() && !p?.text_on_drawing) return '<div class="muted-xs">Nothing could be read for it. Choose the type and type the values.</div>';
+    return `<div class="muted-xs">${p.source === 'drawing' ? 'Read from the drawing' : 'From the balloon table'}: <b>${esc(value.trim() || p.text_on_drawing)}</b>${value.trim() && p.text_on_drawing ? ` (${esc(p.text_on_drawing)})` : ''}</div>`;
+  }
   function charsHtml() {
     const list = [...project.characteristics].sort((a, b) => (a.balloon ?? 1e9) - (b.balloon ?? 1e9)); const open_ = current();
     return `<div class="mp-tools"><select class="select" id="mp-newkind"><option value="">+ New characteristic...</option>${kindOptions('')}</select></div>
       <div class="muted-xs">Start here, from a balloon on the drawing, or from features. The order is up to you.</div>
-      ${balloon ? `<div class="mp-bar"><b>Balloon ${balloon}</b> has no characteristic yet.${prefill?.text_on_drawing ? ` <span class="muted-xs">${esc(prefill.text_on_drawing)}</span>` : ''}<div class="mp-tools mt-sm">${button('fromballoon', prefill ? 'Create it from the balloon table' : 'Create it', '', 'btn-primary')}${open_ && !open_.balloon ? button('giveballoon', `Give it to ${esc(charName(open_))}`) : ''}${button('noballoon', 'Not now')}</div></div>` : ''}
-      <div class="label mt-sm">Characteristics (${list.length})</div>
+      ${balloon ? `<div class="mp-bar"><b>Balloon ${balloon}</b> has no characteristic yet.${prefillText()}<div class="mp-fields"><label class="mp-field"><span>Type</span><select class="select" id="mp-balloonkind">${kindOptions(prefillKind())}</select></label></div><div class="mp-tools">${button('fromballoon', 'Create it', '', 'btn-primary')}${open_ && !open_.balloon ? button('giveballoon', `Give it to ${esc(charName(open_))}`) : ''}${button('noballoon', 'Not now')}</div></div>` : ''}
+      <div class="label mt-sm">Characteristics (${list.length})</div>${csel.length > 1 ? `<div class="mp-bar"><b>${csel.length} selected</b> ${button('unselectchars', 'Clear')} ${button('delchar', `Delete ${csel.length}`, '', 'btn-danger')}</div>` : list.length ? '<div class="muted-xs">Right-click for more. Hold Ctrl or Shift to select several.</div>' : ''}
       ${list.map((c) => { const bad = checkCharacteristic(project, c); const on = c.id === cur;
-    return `<div class="mp-feature ${on ? 'on' : ''}" ${on ? 'id="mp-open"' : ''}><div class="mp-row" data-char="${c.id}"><span class="mp-balloon ${c.balloon ? '' : 'none'}">${c.balloon || '–'}</span><span class="mp-grow"><span class="mp-frame">${frame(c)}</span><span class="muted-xs">${esc([...c.features, ...c.features2].map((id) => featureById(project, id)?.name).join(', ') || (c.kind === 'formula' ? c.expr || 'no formula yet' : 'no feature yet'))}</span></span><span class="badge ${bad.length ? 'badge-amber' : 'badge-green'}">${bad.length ? 'To do' : 'OK'}</span></div>
+    return `<div class="mp-feature ${on ? 'on' : ''} ${csel.includes(c.id) ? 'multi' : ''}" ${on ? 'id="mp-open"' : ''}><div class="mp-row" data-char="${c.id}"><span class="mp-balloon ${c.balloon ? '' : 'none'}">${c.balloon || '–'}</span><span class="mp-grow"><span class="mp-frame">${frame(c)}</span><span class="muted-xs">${esc([...c.features, ...c.features2].map((id) => featureById(project, id)?.name).join(', ') || (c.kind === 'formula' ? c.expr || 'no formula yet' : 'no feature yet'))}</span></span><span class="badge ${bad.length ? 'badge-amber' : 'badge-green'}">${bad.length ? 'To do' : 'OK'}</span></div>
       ${on ? `${bad.length ? `<div class="mp-warn">${esc(bad.join('. '))}.</div>` : ''}${charDetail(c)}` : ''}</div>`; }).join('') || '<div class="muted-xs">None yet.</div>'}`;
   }
   function programHtml() {
@@ -499,7 +512,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (!modelId()) { clear(layer); clear(moves); clear(ghost); root.innerHTML = '<span class="muted-xs">Open a STEP model first</span>'; return; }
     if (!state.triRanges) { root.innerHTML = '<span class="muted-xs">Load the model again to use this panel</span>'; return; }
     if (projectId !== modelId()) return; // still opening
-    sel = sel.filter((id) => featureById(project, id));
+    sel = sel.filter((id) => featureById(project, id)); csel = csel.filter((id) => project.characteristics.some((c) => c.id === id)); if (cur && !current()) cur = null;
     const opened = [...root.querySelectorAll('details')].map((d) => d.open); const scroll = root.scrollTop;
     const focus = root.contains(document.activeElement) ? [...root.querySelectorAll('input, select, button')].indexOf(document.activeElement) : -1;
     root.innerHTML = HTML[tab]();
@@ -513,6 +526,117 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   function createChar(kind, extra = {}) {
     const c = newCharacteristic(project, kind, extra); if (c.gdt && !extra.gdt) c.gdt.refs = defaults(kind);
     if (!c.gdt && !c.nominal) useCad(c); save(); onChange(); syncLink(c); plan = null; openChar(c); return c;
+  }
+
+  // ---------------------------------------------------------------- deleting and copying
+  const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`; const names = (l, of) => `${l.slice(0, 4).map(of).join(', ')}${l.length > 4 ? ' and more' : ''}`;
+  async function deleteFeatures(ids) {
+    const r = removal(project, ids); if (!r.features.length) return; const more = r.features.filter((f) => !ids.includes(f.id)); const lines = [];
+    if (more.length) lines.push(`Constructed from ${ids.length > 1 ? 'them' : 'it'}, so also deleted: ${names(more, (f) => f.name)}.`);
+    if (r.chars.length) lines.push(`${many(r.chars.length, 'characteristic')} also deleted: ${names(r.chars, charLabel)}.`);
+    if (r.shorter.length) lines.push(`${many(r.shorter.length, 'characteristic')} kept on the other features: ${names(r.shorter, charLabel)}.`);
+    if (r.datums.length) lines.push(`Datum ${r.datums.join(', ')} will no longer be set.`); if (r.systems.length) lines.push(`Coordinate system deleted: ${names(r.systems, (x) => x.name)}.`);
+    const mine = project; if (lines.length && !(await ask(`Delete ${ids.length > 1 ? many(ids.length, 'feature') : featureById(project, ids[0]).name}?`, lines, 'Delete'))) return; if (mine !== project) return;
+    const gone = new Set(r.features.map((f) => f.id)); const drop = new Set(r.chars); stop();
+    r.datums.forEach((l) => setDatum(l, null)); r.chars.forEach((c) => { if (c.balloon) syncLink(null, c.balloon); });
+    project.features = project.features.filter((f) => !gone.has(f.id)); project.paths = project.paths.filter((p) => !gone.has(p.featureId)); project.characteristics = project.characteristics.filter((c) => !drop.has(c));
+    r.shorter.forEach((c) => { c.features = c.features.filter((x) => !gone.has(x)); syncLink(c); });
+    if (r.systems.length) { project.systems = project.systems.filter((x) => !r.systems.includes(x)); if (!project.systems.some((x) => x.id === project.system)) project.system = null; }
+    sel = sel.filter((x) => !gone.has(x)); changed();
+  }
+  async function deleteChars(ids) {
+    const l = project.characteristics.filter((c) => ids.includes(c.id)); if (!l.length) return; const mine = project;
+    if (l.length > 1 && !(await ask(`Delete ${l.length} characteristics?`, [`${names(l, charLabel)}. Their features stay.`], 'Delete'))) return; if (mine !== project) return;
+    project.characteristics = project.characteristics.filter((c) => !l.includes(c)); l.forEach((c) => { if (c.balloon) syncLink(null, c.balloon); }); if (ids.includes(cur)) cur = null; csel = []; changed();
+  }
+  const copyChar = (c) => { const { id, ...x } = structuredClone(c); createChar(c.kind, { ...x, balloon: null, name: '' }); };
+  function copyFeature(f) { // the same construction, circle, line or point once more
+    const { id, name, hidden, nth, ...x } = structuredClone(f); const made = addFeature(project, { ...x, kind: f.type, name: freeName(project, f.type) });
+    for (const p of pathsOf(f.id)) { const { id: q, name: r, featureId, ...rest } = structuredClone(p); addPath(made.id, rest); } sel = [made.id]; changed();
+  }
+  const focusOn = (q) => setTimeout(() => { const e = document.querySelector(q); e?.scrollIntoView({ block: 'nearest' }); e?.focus(); e?.select?.(); }, 0);
+
+  // ---------------------------------------------------------------- right-click menus
+  const charKinds = (ids) => kindsFor(ids).map((k) => ({ label: CHARS[k].label, icon: CHARS[k].symbol, run: () => { const two = CHARS[k].two; createChar(k, { features: two ? [ids[0]] : [...ids], features2: two ? [ids[1]] : [], balloon: null }); } }));
+  function featureItems(ids) {
+    const fs = ids.map((id) => featureById(project, id)); const f = fs.length === 1 ? fs[0] : null; const letter = f && Object.keys(project.datums).find((l) => project.datums[l].featureId === f.id);
+    const used = project.characteristics.filter((c) => [...c.features, ...c.features2].some((x) => ids.includes(x))); const gs = ids.map(geo);
+    const fits = project.characteristics.filter((c) => !CHARS[c.kind].calc && !CHARS[c.kind].two && gs.every((g) => g && CHARS[c.kind].on.includes(g.kind)) && ids.some((x) => !c.features.includes(x)));
+    const kinds = !f || f.op || f.at ? [] : f.type === 'plane' ? ['curve', 'ring', 'points'] : ['cylinder', 'cone'].includes(f.type) ? ['circle', 'points'] : ['points'];
+    const show = (l) => { l.forEach((x) => { delete x.hidden; }); }; const lined = fs.filter((x) => x.op || x.at || pathsOf(x.id).length); const faces = [...new Set(ids.flatMap((id) => rootFaces(project, id)))];
+    return [{ head: f ? f.name : `${fs.length} features` },
+      f && { label: 'Rename', icon: '✎', key: 'F2', run: () => { select1([f.id]); focusOn('[data-fname]'); } },
+      faces.length && { label: 'Zoom to', icon: '⌕', run: () => zoomToFaces(faces) },
+      '-',
+      { label: 'New characteristic', icon: '⌖', sub: charKinds(ids) },
+      fits.length && { label: 'Add to characteristic', sub: fits.slice(0, 40).map((c) => ({ label: `${charLabel(c)} (${charName(c)})`, run: () => { c.features = [...new Set([...c.features, ...ids])]; syncLink(c); plan = null; save(); onChange(); openChar(c); } })) },
+      used.length && { label: 'Go to its characteristic', sub: used.slice(0, 40).map((c) => ({ label: charLabel(c), run: () => openChar(c) })) },
+      { label: 'Construct from', icon: '✚', sub: possibleConstructions(project, ids).map((o) => ({ label: constructLabel(o), icon: ICON[o.kind], run: () => { sel = [construct(project, o).id]; showFeatures(); changed(); } })) },
+      f && { label: letter ? `Datum ${letter}` : 'Make it a datum', sub: [letter && { label: 'Not a datum', run: () => { setDatum(letter, null); changed(); } }, ...LETTERS.map((l) => { const other = project.datums[l] && project.datums[l].featureId !== f.id && featureById(project, project.datums[l].featureId); return { label: `Datum ${l}${other ? ` (now ${other.name})` : ''}`, checked: l === letter, run: () => { if (l === letter) return; if (letter) setDatum(letter, null); setDatum(l, f.id); changed(); } }; })] },
+      '-',
+      ...kinds.map((k) => ({ label: `Add path: ${DRAW[k][0].replace('+ ', '').toLowerCase()}`, icon: '∿', run: () => { select1([f.id]); act.draw({ id: f.id, kind: k }); } })),
+      f && !f.op && !f.at && { label: 'Change its faces', run: () => { select1([f.id]); act.faces({ id: f.id }); } },
+      f && (f.op || f.at) && { label: 'Duplicate', icon: '⧉', run: () => { showFeatures(); copyFeature(f); } },
+      f && ['move', 'rotate'].includes(f.op) && { label: 'Repeat at the same step', run: () => { showFeatures(); act.repeat({ id: f.id }); } },
+      lined.length && { label: lined.every((x) => x.hidden) ? 'Show its lines' : 'Hide its lines', run: () => { if (lined.every((x) => x.hidden)) show(lined); else { lined.forEach((x) => { x.hidden = true; }); sel = sel.filter((x) => !ids.includes(x)); } changed(); } },
+      lined.length && { label: 'Show only this', run: () => { project.features.forEach((x) => { if (ids.includes(x.id)) delete x.hidden; else x.hidden = true; }); changed(); } },
+      project.features.some((x) => x.hidden) && { label: 'Show all', run: () => { show(project.features); changed(); } },
+      '-', { label: fs.length > 1 ? `Delete ${fs.length} features` : 'Delete', icon: '✕', key: 'Del', danger: true, run: () => { deleteFeatures(ids); } }];
+  }
+  function charItems(ids) {
+    const l = project.characteristics.filter((c) => ids.includes(c.id)); const c = l.length === 1 ? l[0] : null; const fs = [...new Set(l.flatMap((x) => [...x.features, ...x.features2]))].filter((x) => featureById(project, x)); const faces = [...new Set(fs.flatMap((x) => rootFaces(project, x)))]; const ok = l.every((x) => x.reviewed !== false);
+    const edit = (q) => { if (cur !== c.id || activeTab() !== 'chars') openChar(c); focusOn(q); }; const spec = c && CHARS[c.kind];
+    return [{ head: c ? `${charLabel(c)} (${charName(c)})` : `${l.length} characteristics` },
+      c && { label: 'Edit', icon: '✎', run: () => { if (cur !== c.id || activeTab() !== 'chars') openChar(c); else reveal(); } },
+      c && { label: c.balloon ? 'Change balloon number' : 'Give it a balloon number', icon: '①', run: () => edit('[data-k=balloon]') },
+      c && { label: 'Rename', key: 'F2', run: () => edit('[data-k=name]') },
+      c && { label: spec.gdt ? 'Change the tolerance' : 'Change nominal and tolerance', run: () => edit(spec.gdt ? '[data-g=value]' : '[data-k=nominal]') },
+      c && !spec.gdt && cadValue(project, c) !== null && { label: `Use the CAD value (${cadValue(project, c).toFixed(3)})`, run: () => { useCad(c); syncLink(c); changed(); } },
+      '-',
+      c?.balloon && showOnDrawing && { label: 'Show on the drawing', icon: '▤', run: () => showOnDrawing(c.balloon) },
+      c && showCallout && { label: 'Go to its callout', run: () => showCallout(c) },
+      faces.length && { label: 'Zoom to its features', icon: '⌕', run: () => zoomToFaces(faces) },
+      fs.length && { label: fs.length > 1 ? 'Select its features' : 'Go to its feature', run: () => select1(fs) },
+      '-',
+      { label: ok ? 'Mark as not reviewed' : 'Mark as reviewed', icon: ok ? '' : '✓', run: () => { l.forEach((x) => { x.reviewed = !ok; syncLink(x); }); changed(); } },
+      c && { label: 'Duplicate', icon: '⧉', run: () => copyChar(c) },
+      '-', { label: l.length > 1 ? `Delete ${l.length} characteristics` : 'Delete', icon: '✕', key: 'Del', danger: true, run: () => { deleteChars(l.map((x) => x.id)); } }];
+  }
+  const showFeatures = () => { if (activeTab() !== 'features') switchTab('features'); };
+  function select1(ids) { showFeatures(); stop(); picks = []; sel = [...ids]; render(); setTimeout(() => panel.features.querySelector(`[data-sel="${ids[ids.length - 1]}"]`)?.scrollIntoView({ block: 'nearest' }), 0); }
+  const placeItems = () => Object.entries(MAKE).map(([k, [t]]) => ({ label: `Place a ${t.toLowerCase()}`, icon: ICON[k], run: () => { showFeatures(); stop(); act.make({ kind: k }); } }));
+  const generalItems = () => [...placeItems(), '-', { label: 'Find features automatically', run: () => { showFeatures(); findAll(); } }, project.features.some((x) => x.hidden) && { label: 'Show all', run: () => { project.features.forEach((x) => { delete x.hidden; }); changed(); } },
+    project.features.length && { label: 'Select all features', run: () => select1(project.features.map((f) => f.id)) }, (sel.length || picks.length) && { label: 'Clear the selection', key: 'Esc', run: () => { sel = []; picks = []; render(); } }];
+  const newCharItems = () => Object.entries(CHARS).map(([k, c]) => ({ label: c.label, icon: c.symbol, run: () => createChar(k) }));
+  function menu(kind, id, x, y) { // also for callouts that other parts of the app draw
+    if (!project || projectId !== modelId()) return;
+    if (kind === 'feature') { if (!featureById(project, id)) return; const ids = sel.includes(id) ? [...sel] : [id]; if (!sel.includes(id) && activeTab() === 'features' && !tool) { sel = [id]; render(); } showMenu(x, y, featureItems(ids)); }
+    if (kind === 'char') { if (!project.characteristics.some((c) => c.id === id)) return; const ids = csel.includes(id) ? [...csel] : [id]; if (!csel.includes(id) && csel.length) { csel = []; render(); } showMenu(x, y, charItems(ids)); }
+  }
+  async function menuOnModel(e) {
+    if (!project || projectId !== modelId() || !state.triRanges) return; const hit = pick(e); if (hit) await loadFaces([hit.fid]);
+    if (tool) { showMenu(e.clientX, e.clientY, [['curve', 'points', 'faces'].includes(tool.kind) && { label: 'Finish', key: 'Enter', run: finish }, pts.length && { label: 'Undo point', run: act.undo }, { label: 'Cancel', key: 'Esc', run: act.stop }]); return; }
+    const f = nearFeature(e) || (hit && featureOfFace(hit.fid)); if (f) { menu('feature', f.id, e.clientX, e.clientY); return; }
+    if (!hit) { showMenu(e.clientX, e.clientY, generalItems()); return; }
+    const list = picks.includes(hit.fid) ? [...picks] : [hit.fid]; const groups = splitFeatures(list, info); const slotGroup = asSlot(list);
+    const make = () => { const made = slotGroup ? [addFeature(project, { type: 'slot', kind: 'slot', faces: slotGroup.faces, geometry: slotGroup.geometry })] : groups.map(makeFrom).filter(Boolean); picks = []; return made.map((x) => x.id); };
+    const title = slotGroup ? 'slot' : groups.length > 1 ? `${groups.length} features` : `${typeName(groups[0].type).toLowerCase()}${groups[0].dia ? ` Ø${fmt(groups[0].dia)}` : ''}`; const type = slotGroup ? 'slot' : groups[0].type;
+    showMenu(e.clientX, e.clientY, [{ head: list.length > 1 ? `${list.length} faces` : `Face ${hit.fid}` }, { label: `Create ${title}`, icon: ICON[type], run: () => { const ids = make(); select1(ids); changed(); } },
+      (slotGroup || groups.length === 1) && { label: 'Create it with a characteristic', icon: '⌖', sub: Object.keys(CHARS).filter((k) => !CHARS[k].two && CHARS[k].on.includes(type)).map((k) => ({ label: CHARS[k].label, icon: CHARS[k].symbol, run: () => { const ids = make(); createChar(k, { features: ids }); } })) },
+      { label: 'Zoom to', icon: '⌕', run: () => zoomToFaces(list) }, '-', ...generalItems()]);
+  }
+  { // a right-click opens the menu; dragging with the right button still moves the view
+    let down = null; const dom = renderer.domElement;
+    dom.addEventListener('pointerdown', (e) => { down = e.button === 2 ? [e.clientX, e.clientY] : null; }, true); dom.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('pointerup', (e) => { const d = down; down = null; if (e.button !== 2 || !d || e.defaultPrevented || Math.hypot(e.clientX - d[0], e.clientY - d[1]) > 4) return; menuOnModel(e).catch((x) => toast(x.message, 'err')); });
+  }
+  for (const root of Object.values(panel)) {
+    root.addEventListener('contextmenu', (e) => {
+      if (!project || projectId !== modelId() || e.target.closest('input, textarea')) return; e.preventDefault(); const [x, y] = e.clientX || e.clientY ? [e.clientX, e.clientY] : (() => { const b = e.target.getBoundingClientRect(); return [b.left + 20, b.top + 20]; })();
+      const box = e.target.closest('.mp-feature'); const f = box?.querySelector('[data-sel]'); const c = box?.querySelector('[data-char]');
+      if (f) menu('feature', f.dataset.sel, x, y); else if (c) menu('char', c.dataset.char, x, y); else if (activeTab() === 'features' && !found && !finding) showMenu(x, y, generalItems());
+      else if (activeTab() === 'chars') showMenu(x, y, [{ label: 'New characteristic', icon: '⌖', sub: newCharItems() }, project.characteristics.length && { label: 'Select all', run: () => { csel = project.characteristics.map((q) => q.id); render(); } }, csel.length && { label: 'Clear the selection', run: () => { csel = []; render(); } }]);
+    });
   }
 
   // ---------------------------------------------------------------- actions
@@ -540,17 +664,13 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       changed();
     },
     zoom: (d) => { const faces = rootFaces(project, d.id); if (faces.length) zoomToFaces(faces); },
-    delfeature: (d) => {
-      const used = dependents(project, d.id); if (used.length) { toast(`It is still used by ${used.slice(0, 3).join(', ')}${used.length > 3 ? ' and more' : ''}`, 'err'); return; }
-      project.features = project.features.filter((f) => f.id !== d.id); project.paths = project.paths.filter((p) => p.featureId !== d.id); sel = sel.filter((x) => x !== d.id); changed();
-    },
+    delfeature: (d) => { deleteFeatures(d.id ? [d.id] : [...sel]); }, unselectchars: () => { csel = []; render(); },
     drop: (d) => { const c = current(); c[d.key] = c[d.key].filter((x) => x !== d.id); syncLink(c); changed(); },
     usecad: () => { useCad(current()); syncLink(current()); changed(); },
-    copychar: () => { const { id, ...c } = structuredClone(current()); createChar(c.kind, { ...c, balloon: null, name: '' }); },
-    delchar: () => { const c = current(); project.characteristics = project.characteristics.filter((x) => x !== c); if (c.balloon) syncLink(null, c.balloon); cur = null; changed(); },
+    copychar: () => { copyChar(current()); },
+    delchar: () => { deleteChars(csel.length > 1 ? [...csel] : [cur]); },
     fromballoon: () => {
-      const p = prefill; const g = p?.gdt; let kind = g?.kind || (/angle/i.test(p?.dim_type) ? 'angle' : /rad/i.test(p?.dim_type) ? 'radius' : /dia|^$/i.test(p?.dim_type ?? '') ? 'diameter' : 'distance'); if (!CHARS[kind]) kind = 'diameter';
-      const n = balloon; balloon = null;
+      const p = prefill; const kind = document.getElementById('mp-balloonkind')?.value || prefillKind(); const g = CHARS[kind].gdt ? p?.gdt : null; const n = balloon; balloon = null;
       createChar(kind, { balloon: n, nominal: p?.nominal || '', tolerance: p?.tolerance || '', text: p?.text_on_drawing || '', ...(g ? { gdt: { value: g.value || '', dia: Boolean(g.dia), mod: g.mod || null, refs: g.refs || [] } } : {}) });
     },
     giveballoon: () => { const c = current(); c.balloon = balloon; balloon = null; syncLink(c); changed(); }, noballoon: () => { balloon = null; render(); },
@@ -614,7 +734,12 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       if (e.target.closest('input, select, label, summary, option')) return;
       const s = e.target.closest('[data-slot]'); if (s) { slot = Number(s.dataset.slot); render(); return; }
       const row = e.target.closest('[data-sel]'); if (row) { sel = toggle(sel, row.dataset.sel); render(); return; }
-      const c = e.target.closest('[data-char]'); if (c) { openChar(cur === c.dataset.char ? null : project.characteristics.find((x) => x.id === c.dataset.char)); }
+      const c = e.target.closest('[data-char]');
+      if (c && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+        const id = c.dataset.char; if (!csel.length && cur) csel = [cur]; const rows = [...root.querySelectorAll('[data-char]')].map((x) => x.dataset.char); const last = csel[csel.length - 1];
+        if (e.shiftKey && last) { const [a, b] = [rows.indexOf(last), rows.indexOf(id)].sort((p, q) => p - q); csel = [...new Set([...csel, ...rows.slice(a, b + 1)])]; } else csel = toggle(csel, id); render(); return;
+      }
+      if (c) { csel = []; openChar(cur === c.dataset.char ? null : project.characteristics.find((x) => x.id === c.dataset.char)); }
     });
     root.addEventListener('change', (e) => edited(e.target));
     new MutationObserver(() => { if (tool && !root.classList.contains('active') && !activeTab()) stop(); }).observe(root, { attributes: true, attributeFilter: ['class'] });
@@ -636,8 +761,13 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (balloon !== n) return; if (activeTab() !== 'chars') switchTab('chars'); render(); panel.chars.scrollTop = 0;
   }
   const pathLine = (p, f) => { const g = groupFor(f); const s = g && shapeOf(g); return s ? pathPoints(p.type === 'points' ? p : { ...p, count: p.type === 'curve' ? Math.max(p.pts.length, 2) : 72 }, g, s.round).map((h) => h.p) : []; };
+  // A balloon was renumbered or deleted (to = null) on the drawing. False when there is nothing to change or the number is taken.
+  function setBalloon(from, to = null) {
+    const c = project?.characteristics.find((x) => x.balloon === from); if (!c || (to && project.characteristics.some((x) => x !== c && x.balloon === to))) return false;
+    c.balloon = to; if (to) syncLink(c, from); else syncLink(null, from); changed(); return true;
+  }
   // Everything made in these panels, as plain JSON. loadData waits for the next refresh and never writes links.
   const saveData = () => (project && projectId === modelId() ? structuredClone(project) : null);
   const loadData = (data) => { pending = data ?? null; };
-  return { click, refresh, select, saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool), resolved: () => (project ? resolveProject(project, pathLine) : null) };
+  return { click, refresh, select, menu, setBalloon, saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool), resolved: () => (project ? resolveProject(project, pathLine) : null) };
 }

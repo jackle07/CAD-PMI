@@ -1522,6 +1522,8 @@ $('form-export').addEventListener('submit', async (e) => {
 const measureUi = initMeasureUi({
   state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, applyProject, switchTab, quality: () => $('sel-quality').value,
   onChange: () => { measureStore.changed(); showUnballooned(); },
+  showOnDrawing: (n) => selectBalloon(n, true, false),
+  showCallout: (c) => { pmiView.showView('all'); pmiView.select(c.balloon ? `b${c.balloon}` : `c${c.id}`); },
 });
 
 // ------------------------------------------------------------------ Save and load a project file
