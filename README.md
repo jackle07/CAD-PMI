@@ -4,16 +4,15 @@ Link the balloons on a drawing to the faces of a STEP model, define datums and G
 
 Everything runs in the browser. Files you open are not uploaded, and links are saved only in the browser you use. The site opens with an invented sample bracket.
 
-## Measuring paths for a CMM
+## Features, paths and characteristics for a CMM
 
-1. Link a balloon to its faces in the Callout tab, then open the Paths tab.
-2. Draw on the model: circles on cylinders and cones, curves or circles on planes, and points on any surface. The faces you can draw on are colored. A feature without a path gets automatic points.
-3. Press Build measuring program. Points and moves are checked against the part, then features and characteristics are named after the balloon. You can change every name.
-4. Download the program as DMIS, or the names and limits as CSV.
+Work in any order. The panel on the right has three steps:
 
-DMIS is meant for MCOSMOS (GEOPAK) through DMISPAK and for CALYPSO through its DMIS import option. Import has not been tested in either program yet. The program is **not proven on a machine**: fixtures, the table, the probe head and the real stylus are not checked. Set the part alignment, assign your qualified styli, simulate it and run it slowly first.
+- **Features**: click faces on the model, or place a circle, line, point or curve. Select features to construct others from them: intersections, symmetry, projections, best fits, parallels, perpendiculars, offsets and more. Each picked feature can have its own measuring paths. Any feature can be a datum.
+- **Characteristics**: sizes, distances, angles, X/Y/Z positions and all GD&T types, built on those features. Give one a balloon number, or click a balloon on the drawing first and choose its feature afterwards.
+- **Program**: build a DMIS file with the features, paths, constructions and characteristics by name.
 
-Curves are measured as single touch points, not scans.
+The program is not proven on a machine. Moves are checked against the part only, not fixtures, the probe head or the table. The import into GEOPAK and CALYPSO still has to be tested. Older balloon links open as features and characteristics. The project is saved in the browser, and can be saved to a file.
 
 ## Limits
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { initMeasureUi } from './js/measure-ui.js';
+import { initMeasureUi } from './js/studio-ui.js';
 import { downloadCsv, downloadStep, pageUrl, samplePaths } from './js/browser-api.js';
 import { createPmiView } from './js/pmi-view.js';
 
@@ -533,7 +533,7 @@ const pmiView = createPmiView({
   state, scene, camera, controls, dom: renderer.domElement, $, hitAt, toast,
   fetchFaces: async (ids) => (await apiJson('/api/model/faces', { method: 'POST', body: JSON.stringify({ ids }) })).faces,
   save: (pmi) => apiJson('/api/project/pmi', { method: 'POST', body: JSON.stringify(pmi) }).catch((e) => toast(e.message, 'err')),
-  onSelect: (key) => { if (key[0] === 'b') { switchTab('callout'); selectBalloon(Number(key.slice(1)), true, false); } else switchTab('datums'); },
+  onSelect: (key) => { if (key[0] === 'b') selectBalloon(Number(key.slice(1)), true, false); else { switchTab('features'); measureUi.refresh(); } },
   flyTo: (v) => fitModel(v),
   busy: () => measureUi.drawing(), // clicks belong to the measuring path being drawn
 });
@@ -831,7 +831,6 @@ $('btn-clear-to').addEventListener('click', () => {
 
 async function selectBalloon(n, center = false, zoom = true) {
   state.curBalloon = n;
-  measureUi.select(n);
   $('cur-balloon-badge').textContent = `#${n}`;
   $('inp-go-balloon').value = n;
   pmiView.select(`b${n}`);
@@ -909,6 +908,7 @@ async function selectBalloon(n, center = false, zoom = true) {
   if (zoom && existing && (state.picked.size || state.pickedTo.size)) {
     zoomToFaces([...state.picked, ...state.pickedTo]);
   }
+  measureUi.select(n);
 }
 
 // Coaxial finder
@@ -1076,7 +1076,6 @@ function renderLinksList() {
       <span class="badge ${L.reviewed === false ? 'badge-amber' : 'badge-green'}">${L.reviewed === false ? 'Draft' : 'OK'}</span>
     `;
     card.addEventListener('click', () => {
-      switchTab('callout');
       selectBalloon(Number(k), true);
     });
     box.appendChild(card);
@@ -1132,7 +1131,6 @@ function renderValidationList() {
     card.innerHTML = `<div><div class="list-card-title">${iss.level.toUpperCase()}</div><div class="list-card-sub">${esc(iss.message)}</div></div>`;
     if (iss.balloon) {
       card.addEventListener('click', () => {
-        switchTab('callout');
         selectBalloon(Number(iss.balloon), true);
       });
     }
@@ -1467,7 +1465,7 @@ $('btn-export-ap242').addEventListener('click', async () => {
 
 // ------------------------------------------------------------------ Measuring paths
 const measureUi = initMeasureUi({
-  state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality: () => $('sel-quality').value,
+  state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, applyProject, switchTab, quality: () => $('sel-quality').value,
 });
 
 // ------------------------------------------------------------------ Boot

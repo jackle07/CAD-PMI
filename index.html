@@ -85,7 +85,7 @@
             <button class="btn btn-xs" data-view="right">Right</button>
             <button id="btn-3d-fit" class="btn btn-xs">Fit</button>
             <label class="chk-inline"><input id="chk-edges" type="checkbox" checked /> Edges</label>
-            <label class="chk-inline"><input id="chk-pick-to" type="checkbox" /> Pick TO</label>
+            <label class="chk-inline hidden"><input id="chk-pick-to" type="checkbox" /> Pick TO</label>
           </div>
         </div>
         <div id="viewport-3d" class="viewport-3d">
@@ -125,15 +125,20 @@
       <!-- Right: Inspector & GD&T Studio -->
       <aside class="pane pane-inspector">
         <nav class="tabs">
-          <button class="tab active" data-tab="callout">Callout</button>
-          <button class="tab" data-tab="links">Links <span id="links-count" class="badge badge-subtle">0</span></button>
-          <button class="tab" data-tab="datums">Datums <span id="datums-count" class="badge badge-subtle">0</span></button>
-          <button class="tab" data-tab="paths">Paths</button>
-          <button class="tab" data-tab="validate">Validate</button>
+          <button class="tab active" data-tab="features">Features <span id="features-count" class="badge badge-subtle">0</span></button>
+          <button class="tab" data-tab="chars">Characteristics <span id="chars-count" class="badge badge-subtle">0</span></button>
+          <button class="tab" data-tab="program">Program</button>
+          <button class="tab" data-tab="validate">Checks</button>
         </nav>
 
+        <!-- Filled by studio-ui.js -->
+        <div id="tab-features" class="tab-panel active"></div>
+        <div id="tab-chars" class="tab-panel"></div>
+        <div id="tab-program" class="tab-panel"></div>
+
+        <!-- Older per-balloon panels. Not shown, but app.js still fills them. -->
         <!-- Callout Tab -->
-        <div id="tab-callout" class="tab-panel active">
+        <div id="tab-callout" class="tab-panel">
           <div class="field-row space-between">
             <div>
               <span class="label">Balloon</span>
@@ -285,8 +290,7 @@
           <div id="datums-list" class="list-stack mt-sm"></div>
         </div>
 
-        <!-- Measuring paths Tab (filled by measure-ui.js) -->
-        <div id="tab-paths" class="tab-panel"></div>
+        <span class="hidden"><span id="links-count"></span><span id="datums-count"></span></span>
 
         <!-- Validate Tab -->
         <div id="tab-validate" class="tab-panel">

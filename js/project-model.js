@@ -215,9 +215,9 @@ export const CHARS = {
   distance: { label: 'Distance', symbol: '↔', code: 'DIST', on: PLACE, two: true },
   angle: { label: 'Angle between', symbol: '∡', code: 'ANG', on: ANY_DIR, two: true },
   coneangle: { label: 'Cone angle', symbol: '∠', code: 'CANG', on: ['cone'] },
-  x: { label: 'X position', symbol: 'X', code: 'X', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
-  y: { label: 'Y position', symbol: 'Y', code: 'Y', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
-  z: { label: 'Z position', symbol: 'Z', code: 'Z', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
+  x: { label: 'X position', symbol: '', code: 'X', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
+  y: { label: 'Y position', symbol: '', code: 'Y', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
+  z: { label: 'Z position', symbol: '', code: 'Z', on: ['point', 'circle', 'sphere', 'plane', 'line', 'cylinder'] },
 };
 const GDT_ON = {
   position: [['circle', 'cylinder', 'sphere', 'point'], 'POS'], flatness: [['plane'], 'FLAT'], straightness: [['line', 'cylinder'], 'STR'],
