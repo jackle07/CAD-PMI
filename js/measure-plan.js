@@ -4,11 +4,12 @@
 import { parseToleranceStrict, toFloat } from './project-core.js';
 import { CHARS, OPS, charName, checkCharacteristic, distanceBetween, featureById, importLinks, tryGeometry } from './project-model.js';
 import { dirToFrame, inFrame, systemById, systemFeatures, systemFrame, systemOf, toFrame, usesSystem } from './project-model.js';
+import { angleAt, loopsOf, pathLine, pathPoints } from './strategy.js';
 import { sphereCentre } from './recognize.js';
 
 export const DEFAULTS = {
   up: '+Z', tipDia: 3, shaftDia: 2, stylusLength: 50, headDia: 20, approach: 3, clearance: 20,
-  planePoints: 6, circlePoints: 6, levels: 2, meshTol: 0.3,
+  planePoints: 8, circlePoints: 12, levels: 2, meshTol: 0.3,
 };
 const HEAD_LENGTH = 100;
 
@@ -258,40 +259,9 @@ const IN_DMIS = new Set(['intersect', 'symmetry', 'project', 'fitline', 'fitcirc
 const AXES = { '+X': [1, 0, 0], '-X': [-1, 0, 0], '+Y': [0, 1, 0], '-Y': [0, -1, 0], '+Z': [0, 0, 1], '-Z': [0, 0, -1] };
 const axisName = (d) => { const e = Object.entries(AXES).find(([, a]) => dot(a, d) > 0.9999); return e ? e[0] : null; };
 
-// A measuring path of a feature is one of
-//   { type: 'circle', s, start, sweep, count }  on a cylinder or cone, s = height along its axis
-//   { type: 'curve', pts, closed, count }       through clicked points on a plane
-//   { type: 'ring', center, radius, count }     a circle drawn on a plane
-//   { type: 'points', pts: [{ p, n }] }         single points on any surface
 export const baseKey = (g) => `${g.type}:${g.faces.join(',')}`;
 
-export function pathPoints(path, g, shape) { // nominal points in order, before any checks
-  const n = Math.max(1, Math.round(path.count || 0));
-  if (path.type === 'points') return path.pts.map((q) => ({ p: [...q.p], n: [...q.n] }));
-  if (path.type === 'circle') {
-    const u = perp(g.axis); const v = cross(g.axis, u); const sweep = path.sweep ?? 360;
-    const step = sweep >= 360 ? 360 / n : sweep / Math.max(1, n - 1);
-    return Array.from({ length: n }, (_, i) => {
-      const a = (((path.start || 0) + i * step) * Math.PI) / 180;
-      const rad = add(u.map((x) => x * Math.cos(a)), v, Math.sin(a)); const grad = unit(add(rad, g.axis, -shape.slope));
-      return { p: add(shape.axisAt(path.s), rad, shape.radiusAt(path.s)), n: shape.inner ? neg(grad) : grad, s: path.s };
-    });
-  }
-  const flat = (p) => add(p, g.axis, -dot(sub(p, g.at), g.axis));
-  if (path.type === 'ring') {
-    const u = perp(g.axis); const v = cross(g.axis, u); const c = flat(path.center);
-    return Array.from({ length: n }, (_, i) => { const a = (i * 2 * Math.PI) / n; return { p: add(add(c, u, path.radius * Math.cos(a)), v, path.radius * Math.sin(a)) }; });
-  }
-  const pts = path.pts.map(flat); if (path.closed && pts.length > 2) pts.push(pts[0]);
-  if (pts.length < 2) return pts.map((p) => ({ p }));
-  const at = [0]; for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + dist(pts[i], pts[i - 1]));
-  const total = at[at.length - 1]; const closed = path.closed && path.pts.length > 2;
-  return Array.from({ length: n }, (_, i) => {
-    const want = n === 1 ? 0 : (total * i) / (closed ? n : n - 1);
-    let k = 1; while (k < pts.length - 1 && at[k] < want) k++;
-    return { p: add(pts[k - 1], sub(pts[k], pts[k - 1]), (want - at[k - 1]) / (at[k] - at[k - 1] || 1)) };
-  });
-}
+export { pathLine, pathPoints };
 
 // The surface behind a feature, for drawing paths on it.
 export function featureShape(mesh, g) {
@@ -321,6 +291,43 @@ export function measuredGeometry(mesh, g, type = g.type, at = null) {
   const d = round.slope > 0 ? g.axis : neg(g.axis); // from the tip into the cone
   return { ...out, d, h0: round.slope > 0 ? out.h0 : -out.h1, h1: round.slope > 0 ? out.h1 : -out.h0, apex: round.axisAt(m - round.radiusAt(m) / round.slope), angle: (2 * Math.atan(Math.abs(round.slope)) * 180) / Math.PI };
 }
+// How far around a round feature its faces go: { start, sweep } in degrees.
+export function coverOf(g, { patch, round }) {
+  const on = new Uint8Array(120); const rnd = samplePatch(patch, 2400); rnd.forEach((q) => { on[Math.floor(angleAt(q.p, g, round) / 3) % 120] = 1; }); const n = on.reduce((s, v) => s + v, 0); if (n > 112) return { start: 0, sweep: 360 };
+  let best = { len: 0, end: 0 }; for (let i = 0, run = 0; i < 240; i++) { run = on[i % 120] ? 0 : run + 1; if (run > best.len && run < 120) best = { len: run, end: i }; } // the largest open part
+  return { start: (((best.end + 1) % 120) * 3 + 6) % 360, sweep: Math.max(10, 360 - best.len * 3 - 12) };
+}
+// Paths to start from. They are ordinary paths, so everything about them can be changed.
+export function suggestPaths(feature, g, shape, options = {}) {
+  const o = { ...DEFAULTS, ...options }; const tip = o.tipDia / 2; const { patch, round } = shape; const more = { patch, geometry: feature.geometry };
+  const good = (p) => pathPoints(p, g, round, more).filter((h) => patchDistance(patch, h.p) < 0.35 && borderDistance(patch, h.p) >= Math.min(tip, p.edge || 0) - 1e-6).length;
+  if (round) {
+    const span = round.hi - round.lo; const m = Math.min(tip + 1, span / 4); const cover = coverOf(g, shape); const levels = feature.type === 'circle' ? 1 : span < 4 * m && span < 3 ? 1 : o.levels;
+    return Array.from({ length: levels }, (_, i) => ({ type: 'circle', s: feature.type === 'circle' ? feature.at.s : levels === 1 ? (round.lo + round.hi) / 2 : round.lo + m + ((span - 2 * m) * i) / (levels - 1), ...cover, count: o.circlePoints }));
+  }
+  if (g.type === 'plane' && feature.type !== 'line') {
+    const rounds = loopsOf(patch).map((l) => { const pts = l.pts.slice(1); const c = pts.reduce((s, p) => add(s, p, 1 / pts.length), [0, 0, 0]); const d = pts.map((p) => dist(p, c)); const R = Math.max(...d); return { c, r: R, ok: pts.length > 7 && R - Math.min(...d) < 0.02 * R + 0.05 }; }).sort((a, b) => b.r - a.r);
+    if (rounds[0]?.ok) { // a round face or a ring: one circle on it
+      const [out, ...rest] = rounds; const hole = rest.find((x) => x.ok && dist(x.c, out.c) < 0.1 * out.r); const p = { type: 'ring', center: out.c, radius: Math.round((hole ? (out.r + hole.r) / 2 : out.r * 0.7) * 100) / 100, start: 0, sweep: 360, count: o.circlePoints }; if (good(p) >= 3) return [p];
+    }
+    const longest = patch.border.reduce((a, e) => (dist(e.a, e.b) > dist(a.a, a.b) ? e : a), patch.border[0]); const u0 = perp(g.axis); const v0 = cross(g.axis, u0); const e = sub(longest.b, longest.a); const turn = (((Math.atan2(dot(e, v0), dot(e, u0)) * 180) / Math.PI) % 180 + 180) % 180;
+    const a = (turn * Math.PI) / 180; const x = add(u0.map((k) => k * Math.cos(a)), v0, Math.sin(a)); const y = cross(g.axis, x); const pts = patch.tris.flatMap((t) => t.v); const lim = (d) => pts.reduce(([l, h], p) => { const k = dot(p, d); return [Math.min(l, k), Math.max(h, k)]; }, [Infinity, -Infinity]);
+    const [x0, x1] = lim(x); const [y0, y1] = lim(y); const m = tip + 1; const near = (k) => Math.max(0.5, Math.round(k * 100) / 100); const w = near(x1 - x0 - 2 * m); const h = near(y1 - y0 - 2 * m); const z = dot(g.at, g.axis); const center = add(add(x.map((k) => (k * (x0 + x1)) / 2), y, (y0 + y1) / 2), g.axis, z);
+    for (let n = 2; n <= 24; n++) { const long = Math.max(2, Math.min(40, Math.round(n * Math.sqrt(Math.max(w, h) / Math.min(w, h))))); const p = { type: 'grid', center, turn: Math.round(turn * 1000) / 1000, w, h, nu: w >= h ? long : n, nv: w >= h ? n : long, edge: Math.round(Math.min(tip, Math.min(w, h) / 4) * 100) / 100 }; if (good(p) >= o.planePoints) { const off = pathPoints(p, g, round, more).filter((q) => patchDistance(patch, q.p) >= 0.35 || borderDistance(patch, q.p) < p.edge - 1e-6).map((q) => q.i); return [off.length ? { ...p, off } : p]; } }
+    return [];
+  }
+  if (feature.type === 'sphere') { const s = feature.geometry; const mean = patch.tris.reduce((q, t) => add(q, t.v.reduce((b, p) => add(b, p, 1 / 3), [0, 0, 0]), t.area / patch.area), [0, 0, 0]); const out = sub(mean, s.p); const axis = len(out) > s.r * 0.05 ? unit(out) : [0, 0, 1]; return [{ type: 'latitude', axis, lat: 90, start: 0, sweep: 360, count: 1 }, { type: 'latitude', axis, lat: 45, start: 0, sweep: 360, count: 4 }, { type: 'latitude', axis, lat: 10, start: 45, sweep: 360, count: 4 }]; }
+  if (feature.type === 'line') return [{ type: 'curve', pts: [feature.at.a, feature.at.b], closed: false, count: 3 }]; if (feature.type === 'slot') return [{ type: 'points', pts: slotPoints(feature.geometry) }]; if (feature.type === 'curve') return [{ type: 'points', pts: feature.at.pts }];
+  if (feature.type === 'point') return []; return [{ type: 'points', pts: spread(samplePatch(patch, 300).filter((q) => borderDistance(patch, q.p) > 0.5), o.planePoints).map(({ p, n }) => ({ p, n })) }];
+}
+export const edgeDistance = (patch, p) => borderDistance(patch, p);
+
+// What the machine would do on one feature: each point with its state, the moves, and why something is left out.
+export async function planFeature({ mesh, faces, project, feature, options, grid }) {
+  const part = { ...project, features: [feature], paths: project.paths.filter((p) => p.featureId === feature.id), characteristics: [], datums: {}, systems: [], system: null };
+  const plan = await buildPlan({ mesh, faces, project: part, whole: project, options, grid }); const f = plan.all[0];
+  return { hits: f?.fail ? [] : f.hits, dir: f?.dir, appr: f?.appr, lost: f?.lost || [], fail: f?.fail || (f ? null : 'its faces are not in this model'), path: plan.path, notes: plan.notes.filter((n) => n.level === 'warning' && !/of your path/.test(n.message)).map((n) => n.message) };
+}
 // The faces of a picked feature as one group for path and mesh work.
 export function groupOf(feature, faces) {
   if (feature.type === 'slot') return { type: 'surface', faces: feature.faces };
@@ -348,7 +355,7 @@ export function slotPoints(g) {
   return out;
 }
 
-export async function buildPlan({ mesh, faces, project, options = {}, onProgress = () => {} }) {
+export async function buildPlan({ mesh, faces, project, options = {}, onProgress = () => {}, grid: ready = null, whole = project }) { // whole: the full project when only a part of it is planned
   const o = { ...DEFAULTS, ...options };
   const r = o.tipDia / 2; const slack = o.meshTol + 0.05;
   const shaftR = Math.max(0.2, o.shaftDia / 2 - Math.max(0, slack - (r - o.shaftDia / 2)));
@@ -360,7 +367,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   const notes = [];
   const note = (level, who, message) => notes.push({ level, who, message });
   await onProgress(5, 'Preparing collision check...');
-  const grid = new CollisionGrid(mesh.pos, mesh.idx);
+  const grid = ready || new CollisionGrid(mesh.pos, mesh.idx);
   const box = { min: grid.min.map((v) => v - o.clearance), max: grid.max.map((v) => v + o.clearance) };
 
   // --- what to measure: every feature picked on the CAD, with its own paths
@@ -369,12 +376,13 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   for (const src of project.features.filter((f) => !f.op)) {
     const group = groupOf(src, faces);
     if (!group) { note('error', src.name, 'its faces are not in this model'); continue; }
-    const own = project.paths.filter((p) => p.featureId === src.id && (p.type !== 'points' || p.pts.length));
-    const f = { id: src.id, src, name: src.name, group, type: src.type, own, datums: datumsOf(src.id), geometry: src.geometry, asCircle: src.type === 'circle' };
-    const circular = project.characteristics.some((c) => c.features.includes(src.id) && ['flatness', 'circularity', 'cylindricity', 'surface_profile'].includes(c.kind));
+    const own = project.paths.filter((p) => p.featureId === src.id && (!p.pts || p.pts.length));
+    const f = { id: src.id, src, name: src.name, group, type: src.type, own, lost: [], probe: src.probe || {}, datums: datumsOf(src.id), geometry: src.geometry, asCircle: src.type === 'circle' };
+    const circular = whole.characteristics.some((c) => c.features.includes(src.id) && ['flatness', 'circularity', 'cylindricity', 'surface_profile'].includes(c.kind));
     if (circular) f.points = 8;
     if (src.type === 'sphere') f.points = 9;
-    if (src.type === 'circle') { f.own = own.filter((p) => p.type !== 'circle' || Math.abs(p.s - src.at.s) < 1e-6); f.at = src.at.s; }
+    if (src.type === 'circle') { f.own = own.filter((p) => p.type === 'points' || (p.type === 'circle' && Math.abs(p.s - src.at.s) < 1e-6)); f.at = src.at.s; }
+    if (o.explicit && !own.length && !['point', 'curve'].includes(src.type)) { f.noPath = true; f.fail = 'it has no measuring path yet'; }
     if (src.type === 'line' && !own.length) f.own = [{ type: 'curve', pts: [src.at.a, src.at.b], count: 3 }];
     if (src.type === 'point') f.own = [{ type: 'points', pts: [{ p: src.at.p, n: src.at.n }] }];
     if (src.type === 'slot' && !own.length) f.own = [{ type: 'points', pts: slotPoints(src.geometry) }];
@@ -437,26 +445,27 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   };
 
   const ownHits = (f) => {
-    const g = f.group; const out = []; let off = 0;
+    const g = f.group; const out = []; const count = { off: 0, edge: 0 }; const more = { patch: f.patch, geometry: f.geometry };
+    const only = { circle: Boolean(f.round), helix: Boolean(f.round), genline: Boolean(f.round), latitude: g.type === 'sphere', ring: g.type === 'plane', curve: g.type === 'plane', grid: g.type === 'plane', edge: g.type === 'plane' };
     f.own.forEach((path, li) => {
-      if (path.type === 'circle' && !f.round) return;
-      if (['curve', 'ring'].includes(path.type) && g.type !== 'plane') return;
-      for (const h of pathPoints(path, g, f.round)) {
-        if (patchDistance(f.patch, h.p) > Math.max(slack, f.round ? f.round.radiusAt(dot(h.p, g.axis)) * 0.02 : 0)) { off++; continue; }
+      if (only[path.type] === false) return;
+      for (const h of pathPoints(path, g, f.round, more)) {
+        const lose = (why) => { f.lost.push({ path: path.id, i: h.i, why }); if (why in count) count[why]++; };
+        if (path.off?.includes(h.i)) { lose('skip'); continue; }
+        if (patchDistance(f.patch, h.p) > Math.max(slack, f.round ? f.round.radiusAt(dot(h.p, g.axis)) * 0.02 : f.type === 'sphere' ? f.geometry.r * 0.02 : 0)) { lose('off'); continue; }
+        if (path.edge > 0 && borderDistance(f.patch, h.p) < path.edge - 1e-6) { lose('edge'); continue; }
         if (f.normal) h.n = f.normal;
-        if (f.round) {
-          const s = dot(h.p, g.axis); const rad = sub(h.p, f.round.axisAt(s)); const u = perp(g.axis);
-          h.a = Math.atan2(dot(rad, cross(g.axis, u)), dot(rad, u)); h.s = path.type === 'circle' ? path.s : s;
-        }
-        out.push({ ...h, li });
+        if (f.round) { const s = dot(h.p, g.axis); h.a = angleAt(h.p, g, f.round) * Math.PI / 180; h.s = path.type === 'circle' ? path.s : s; }
+        out.push({ ...h, li, path: path.id });
       }
     });
-    if (off) note('warning', f.name, `${off} point(s) of your path fall off the surface (a gap or an edge) and are left out`);
+    if (count.off) note('warning', f.name, `${count.off} point(s) of your path fall off the surface (a gap or an edge) and are left out`);
     if (f.round) {
       const smallest = Math.min(...out.map((h) => f.round.radiusAt(h.s)), Infinity);
       if (f.round.inner && smallest < r + slack + 0.3) f.fail = `the Ø${o.tipDia} tip is too large for this Ø${(smallest * 2).toFixed(2)} hole`;
       f.appr = f.round.inner ? Math.min(o.approach, Math.max(slack, (smallest - r) * 0.7)) : o.approach;
     } else f.appr = f.type === 'slot' ? Math.min(o.approach, Math.max(slack, (f.geometry.width / 2 - r) * 0.7)) : o.approach;
+    if (f.probe.approach > 0) f.appr = f.round?.inner || f.type === 'slot' ? Math.min(f.appr, f.probe.approach) : f.probe.approach;
     if (f.type === 'slot' && f.geometry.width / 2 < r + slack + 0.3) f.fail = `the Ø${o.tipDia} tip is too large for this ${f.geometry.width.toFixed(2)} wide slot`;
     return out;
   };
@@ -483,18 +492,23 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   const enough = (f, hits) => {
     if (['point', 'curve', 'surface'].includes(f.type)) return hits.length > 0;
     if (f.type === 'line') return hits.length > 1 && dist(hits[0].p, hits[hits.length - 1].p) > 1;
-    if (f.type === 'sphere') return hits.length >= 4;
+    if (f.type === 'sphere') { // four points or more, not all on one circle
+      if (hits.length < 4 || collinear(hits)) return false; const [a] = hits; const b = hits.reduce((m, h) => (dist(h.p, a.p) > dist(m.p, a.p) ? h : m)); const across = (h) => cross(sub(b.p, a.p), sub(h.p, a.p)); const c = hits.reduce((m, h) => (len(across(h)) > len(across(m)) ? h : m)); const n = unit(across(c));
+      return hits.some((h) => Math.abs(dot(sub(h.p, a.p), n)) > f.geometry.r * 0.05);
+    }
     if (f.type === 'slot') return hits.length >= 6;
     if (hits.length < 3) return false;
     if (!f.round) return !f.own.length || !collinear(hits);
+    if (f.own.length && new Set(hits.map((h) => Math.round((h.a * 90) / Math.PI))).size < 3) return false; // one line along it cannot give a circle
     const gap = (list) => { const a = list.map((h) => h.a).sort((x, y) => x - y); return Math.max(...a.map((x, i) => (i ? x - a[i - 1] : x + 2 * Math.PI - a[a.length - 1]))); };
-    f.gap = (Math.max(...[...new Set(hits.map((h) => h.li))].map((l) => gap(hits.filter((h) => h.li === l)))) * 180) / Math.PI;
+    const rings = !f.own.length || f.own.every((p) => p.type === 'circle'); // other paths cover the circle together
+    f.gap = ((rings ? Math.max(...[...new Set(hits.map((h) => h.li))].map((l) => gap(hits.filter((h) => h.li === l)))) : gap(hits)) * 180) / Math.PI;
     return true;
   };
 
   for (const [i, f] of features.entries()) {
     if (i % 3 === 0) await onProgress(10 + Math.round((70 * i) / features.length), `Placing points on feature ${i + 1} of ${features.length}...`);
-    const g = f.group;
+    if (f.noPath) continue; const g = f.group;
     f.patch = patchOf(mesh, g.faces);
     if (!f.patch.tris.length) { f.fail = 'its faces have no mesh'; continue; }
     if (isRound(g)) f.round = shapeRound(g, f.patch);
@@ -504,7 +518,8 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     if (f.fail) continue;
     const natural = f.type === 'slot' ? [f.geometry.d, neg(f.geometry.d)] : f.round ? [g.axis, neg(g.axis)] : f.normal ? [f.normal] : [];
     let best = null;
-    for (const d of dirsFor(natural.filter((n) => dot(n, up) > -0.02))) {
+    const asked = f.probe.dir && (AXES[f.probe.dir] || (natural.length ? (f.probe.dir === '-along' ? neg(natural[0]) : natural[0]) : null)); // the stylus direction the user chose
+    for (const d of asked ? [asked] : dirsFor(natural.filter((n) => dot(n, up) > -0.02))) {
       const hits = choose(f, pool.filter((h) => hitClear(h, d, f.appr)));
       if (!enough(f, hits)) continue;
       const along = f.round && s0Dir(g.axis, d) > 0.99 ? 2 : 0;
@@ -512,13 +527,17 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
       if (!best || score > best.score + 1e-9) best = { d, hits, score, gap: f.gap };
     }
     if (!best) {
-      const other = [neg(up), ...natural].filter((d) => dot(d, up) <= -0.02).find((d) => enough(f, choose(f, pool.filter((h) => hitClear(h, d, f.appr)))));
+      if (f.own.length) { const seen = new Set(pool.filter((h) => hitClear(h, asked || up, f.appr))); pool.forEach((h) => { if (!seen.has(h)) f.lost.push({ path: h.path, i: h.i, why: 'blocked' }); }); }
+      const other = asked ? null : [neg(up), ...natural].filter((d) => dot(d, up) <= -0.02).find((d) => enough(f, choose(f, pool.filter((h) => hitClear(h, d, f.appr)))));
       f.fail = other ? `it can only be reached from ${axisName(other) || 'below'}, so it needs another part setup`
         : f.own.length && !['point', 'curve', 'surface', 'line', 'slot'].includes(f.type) && (pool.length < 3 || (!f.round && collinear(pool))) ? 'your path needs at least 3 points that are not in one line'
+          : f.round && f.own.length && new Set(pool.map((h) => Math.round((h.a * 90) / Math.PI))).size < 3 ? 'your lines are all on one or two sides of it. Add a circle, or a third line'
+         
           : !pool.length || (pool.length < 3 && !f.own.length) ? 'its faces are too small for this stylus tip' : 'no collision-free access was found with this stylus';
       continue;
     }
     f.dir = best.d; f.gap = best.gap; f.hits = best.hits;
+    if (f.own.length) { const kept = new Set(best.hits); pool.forEach((h) => { if (!kept.has(h)) f.lost.push({ path: h.path, i: h.i, why: 'blocked' }); }); }
     if (f.own.length && best.hits.length < pool.length) note('warning', f.name, `${pool.length - best.hits.length} point(s) of your path cannot be reached without a collision and are left out`);
     finishFeature(f);
     if (f.normal && dot(f.normal, up) < -0.5) note('warning', f.name, 'this feature is touched from below, so the part needs free space underneath');
@@ -535,8 +554,8 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
       f.axis = dot(g.axis, f.dir) < 0 ? neg(g.axis) : g.axis;
       const mid = lv.reduce((a, b) => a + b, 0) / lv.length;
       f.center = f.round.axisAt(mid); f.cadDia = 2 * f.round.radiusAt(mid); f.dia = f.cadDia; f.inner = f.round.inner;
-      if (f.gap > 190 && !f.own.some((p) => p.type === 'points')) note('warning', f.name, `only ${Math.round(360 - f.gap)}° of the circle can be probed, so the diameter will be less reliable`);
-      if (f.own.length && lv.length > 1 && Math.max(...lv) - Math.min(...lv) < Math.min((f.round.hi - f.round.lo) / 3, f.cadDia / 4)) note('warning', f.name, 'your circles are close together, so the axis direction will be uncertain. Move them farther apart if you can');
+      if (f.gap > 190) note('warning', f.name, `only ${Math.round(360 - f.gap)}° of the circle can be probed, so the diameter will be less reliable`);
+      if (f.own.length && f.own.every((p) => p.type === 'circle') && lv.length > 1 && Math.max(...lv) - Math.min(...lv) < Math.min((f.round.hi - f.round.lo) / 3, f.cadDia / 4)) note('warning', f.name, 'your circles are close together, so the axis direction will be uncertain. Move them farther apart if you can');
       if (f.kind === 'cone') { // DMIS wants the vertex, the axis from the vertex into the cone, and the full angle
         const { slope } = f.round;
         f.center = f.round.axisAt(mid - f.round.radiusAt(mid) / slope); f.axis = slope > 0 ? g.axis : neg(g.axis);
@@ -548,9 +567,12 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   }
 
   for (const f of features) {
-    if (!f.fail) continue;
+    if (!f.fail || f.noPath) continue;
     note('error', f.name, `left out because ${f.fail}`);
   }
+
+  const bare = features.filter((f) => f.noPath);
+  if (bare.length) note('warning', null, `${bare.length} feature(s) have no measuring path and are not measured: ${bare.slice(0, 8).map((f) => f.name).join(', ')}${bare.length > 8 ? ' and more' : ''}`);
 
   // --- constructed features and characteristics
   const done = (f) => f && !f.fail;
@@ -664,6 +686,10 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     const d = f.dir;
     if (dist(a, b) < 1e-6) return [];
     const tries = [[b]];
+    if (f.round) { // around it at an even distance, so the move is an arc and not a shortcut
+      const g = f.group; const [sa, sb] = [a, b].map((p) => dot(p, g.axis)); const w = [sub(a, f.round.axisAt(sa)), sub(b, f.round.axisAt(sb))]; const turn = Math.atan2(dot(cross(w[0], w[1]), g.axis), dot(w[0], w[1])); const n = Math.ceil(Math.abs(turn) / 0.3);
+      if (Math.abs(turn) > 0.55 && n < 11) { const arc = Array.from({ length: n - 1 }, (_, i) => { const k = (i + 1) / n; const t = turn * k; const u = unit(w[0]); const v = cross(g.axis, u); const m = len(w[0]) + (len(w[1]) - len(w[0])) * k; return add(add(f.round.axisAt(sa + (sb - sa) * k), u, m * Math.cos(t)), v, m * Math.sin(t)); }); tries.unshift([...arc, b]); }
+    }
     if (f.round && f.inner) {
       const on = (p) => f.round.axisAt(dot(p, f.group.axis));
       tries.push([on(a), b], [on(a), on(b), b]);
@@ -682,8 +708,8 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   const order = []; const pending = new Set(measured); let at = null;
   while (pending.size) {
     const rank = (f) => {
-      const last = order[order.length - 1];
-      return (f.first ? -1e10 : 0) + (f.datums.length ? 0 : 1e9) + (last && dot(last.dir, f.dir) > 0.9999 ? 0 : 1e6) + (at ? dist(at, exitOf(starts(f), f.dir)) : dot(f.dir, up) > 0.99 ? 0 : 1);
+      const last = order[order.length - 1]; if (o.order === 'list') return (f.first ? -1e10 : 0) + features.indexOf(f);
+      return (f.first ? -1e10 : 0) + (last && dot(last.dir, f.dir) > 0.9999 ? 0 : 1e6) + (at ? dist(at, exitOf(starts(f), f.dir)) : dot(f.dir, up) > 0.99 ? 0 : 1);
     };
     const next = [...pending].reduce((a, b) => (rank(b) < rank(a) ? b : a));
     pending.delete(next); order.push(next); at = exitOf(starts(next), next.dir);
@@ -714,7 +740,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
 
   let length = 0; let prev = null; const path = [];
   for (const s of steps) if (s.t === 'goto') { path.push(s.p); if (prev) length += dist(prev, s.p); prev = s.p; }
-  return { options: o, base, systems: systems.filter((x) => !x.fail), features: order, built, chars, calcs, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, feature })),
+  return { options: o, base, systems: systems.filter((x) => !x.fail), features: order, all: features, built, chars, calcs, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, feature })),
     sensors, steps, path, notes, stats: { features: order.length, constructed: built.length, chars: chars.length, points: order.reduce((n, f) => n + f.hits.length, 0), length } };
 }
 const collinear = (hits) => { // true when the points cannot define a plane
