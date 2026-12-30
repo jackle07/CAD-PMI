@@ -375,4 +375,17 @@ html, body {
 .mp-result { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; font-size: 12px; }
 .mp-warn { border-left: 3px solid var(--amber); padding: 4px 8px; background: rgba(245,158,11,0.1); }
 .mp-name { margin: 5px 0; }
-#tab-paths summary { cursor: pointer; font-size: 12px; margin: 4px 0; }
+.tab-panel summary { cursor: pointer; font-size: 12px; margin: 4px 0; }
+.mp-feature.on { border-color: #facc15; }
+.mp-row { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; }
+.mp-grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.mp-icon { width: 18px; text-align: center; color: #22d3ee; font-size: 15px; } .mp-icon.built { color: #c084fc; }
+.mp-balloon { min-width: 22px; height: 22px; padding: 0 4px; border: 1.5px solid var(--red); border-radius: 11px; color: var(--red); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; }
+.mp-balloon.none { border-color: var(--border); color: var(--muted); }
+.mp-bar { border: 1px solid #facc15; border-radius: 6px; padding: 7px 9px; margin: 6px 0; font-size: 12px; background: rgba(250,204,21,.07); }
+.mp-slot { border: 1px dashed var(--border); border-radius: 6px; padding: 6px 8px; margin: 6px 0; cursor: pointer; } .mp-slot.on { border-color: #facc15; }
+.mp-chip { display: inline-flex; align-items: center; gap: 4px; background: #1f2937; border-radius: 10px; padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 12px; }
+.mp-chip button { background: none; border: 0; color: var(--muted); cursor: pointer; }
+.mp-fields.three { grid-template-columns: 1fr 1fr 1fr; }
+.mp-bad { color: var(--red); } .mp-feature > .mp-warn { margin: 6px 0; }
+.mp-frame { display: flex; } .mp-frame .fcf-cell { display: inline-block; min-width: 0; min-height: 0; border: 1px solid var(--border); padding: 1px 6px; font-size: 12px; } .mp-frame .fcf-cell + .fcf-cell { border-left: 0; }
