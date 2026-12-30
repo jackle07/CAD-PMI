@@ -2,7 +2,7 @@
 // Opened files and all work stay in this tab's memory until the user saves a project file.
 import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
 import { convertLinks } from './laptop-links.js';
-import { balloonedPdf, freePlace, parseDimension, readAt, textEdge, textMiddle } from './balloons.js';
+import { BALLOON_COLORS, balloonedPdf, freePlace, parseDimension, readAt, textEdge, textMiddle } from './balloons.js';
 import { PdfDrawing } from './pdf-engine.js';
 
 const SAMPLE = 'sample-bracket';
@@ -152,7 +152,7 @@ async function loadPdf({ path, csv_path: csvPath, scale }) {
   S.pdf = pdf;
   entry.key ||= `drawing#${nextId++}`;
   S.pdfEntry = entry;
-  if (entry.marks) pdf.marks = entry.marks;
+  if (entry.marks) pdf.marks = { covers: [], ...entry.marks };
   if (!entry.sample && S.model?.entry.sample) Object.assign(S, { model: null, links: {}, datums: {}, pmi: {}, lastExport: null });
   if (entry.prefill) S.prefill = entry.prefill;
   else if (csvPath) S.prefill = S.csvs.get(csvPath) || {};
@@ -169,7 +169,7 @@ function keepUpload(body, kind) {
 const needPdf = () => S.pdf || fail(400, 'Open a drawing first');
 function setMarks(marks) {
   const list = (Array.isArray(marks?.mine) ? marks.mine : []).filter((b) => b.n > 0 && S.pdf.pages[b.page]);
-  S.pdf.marks = { mine: list, removed: marks?.removed || [] };
+  S.pdf.marks = { mine: list, removed: marks?.removed || [], covers: (marks?.covers || []).filter((c) => S.pdf.pages[c.page]), color: BALLOON_COLORS.some(([, c]) => c === marks?.color) ? marks.color : BALLOON_COLORS[0][1] };
   S.pdfEntry.marks = S.pdf.marks;
 }
 function placeBalloon({ page, x, y, n }) { // reads the dimension at the clicked point and puts a balloon next to it
@@ -192,9 +192,9 @@ function rowOf(n) {
 }
 async function saveBallooned() {
   const pdf = needPdf();
-  if (!pdf.marks.mine.length) fail(400, 'Place a balloon first. Balloons that are printed on the drawing are already in the PDF.');
+  if (!pdf.marks.mine.length && !pdf.marks.covers.length) fail(400, 'Place a balloon first. Balloons that are printed on the drawing are already in the PDF.');
   const bytes = await (await stepFile(S.pdfEntry)).arrayBuffer();
-  const blob = await balloonedPdf(bytes, pdf.marks.mine, (p, x, y) => pdf.toPdf(p, x, y));
+  const blob = await balloonedPdf(bytes, pdf.marks, (p, x, y) => pdf.toPdf(p, x, y));
   download(`${S.pdfEntry.name.replace(/\.pdf$/i, '')}_ballooned.pdf`, blob);
   return { count: pdf.marks.mine.length };
 }
