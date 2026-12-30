@@ -389,3 +389,13 @@ html, body {
 .mp-fields.three { grid-template-columns: 1fr 1fr 1fr; }
 .mp-bad { color: var(--red); } .mp-feature > .mp-warn { margin: 6px 0; }
 .mp-frame { display: flex; } .mp-frame .fcf-cell { display: inline-block; min-width: 0; min-height: 0; border: 1px solid var(--border); padding: 1px 6px; font-size: 12px; } .mp-frame .fcf-cell + .fcf-cell { border-left: 0; }
+
+/* Save and load a project */
+.visually-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
+.unsaved-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; margin-left: 6px; }
+.unsaved-dot.hidden { display: none; }
+.modal-small { width: min(460px, 92vw); }
+.modal-small p { margin: 0 0 14px; line-height: 1.5; }
+.unsaved-actions { justify-content: flex-end; flex-wrap: wrap; }
+#modal-unsaved { z-index: 1200; }

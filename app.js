@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initMeasureUi } from './js/studio-ui.js';
-import { downloadCsv, downloadStep, pageUrl, samplePaths } from './js/browser-api.js';
+import { downloadCsv, downloadProject, downloadStep, measureStore, pageUrl, samplePaths, work } from './js/browser-api.js';
 import { createPmiView } from './js/pmi-view.js';
 
 // ------------------------------------------------------------------ App State
@@ -1258,6 +1258,7 @@ $('btn-close-new-modal').addEventListener('click', () => $('modal-new-project').
 $('btn-cancel-new').addEventListener('click', () => $('modal-new-project').classList.add('hidden'));
 
 $('btn-clear-workspace').addEventListener('click', async () => {
+  if (!(await mayDiscard())) return;
   try {
     const name = $('inp-project-name').value.trim();
     $('modal-new-project').classList.add('hidden');
@@ -1269,6 +1270,7 @@ $('btn-clear-workspace').addEventListener('click', async () => {
 });
 
 $('btn-create-project').addEventListener('click', async () => {
+  if (!(await mayDiscard())) return;
   const name = $('inp-project-name').value.trim();
   const hasAny = stagedFiles.step || stagedFiles.pdf || stagedFiles.csv;
   $('modal-new-project').classList.add('hidden');
@@ -1340,7 +1342,8 @@ async function loadStep(path) {
   $('modal-files').classList.add('hidden');
   const quality = $('sel-quality').value;
   try {
-    setStatus(`Loading ${path.split(/[\\/]/).pop()}...`);
+    setStatus(`Loading ${path.split(/[\\/:]/).pop()}...`);
+    await keepMeasure();
     const { job_id } = await apiJson('/api/model/load', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1353,6 +1356,7 @@ async function loadStep(path) {
     state.coaxHighlight.clear();
     await loadMeshBinary();
     const proj = await apiJson('/api/project');
+    measureUi.loadData?.(measureStore.read());
     applyProject(proj);
     renderPickedChips();
     setStatus(`${info.name} (${info.n_faces} faces${info.cached ? ', cached' : ''})`);
@@ -1365,7 +1369,7 @@ async function loadStep(path) {
   }
 }
 
-async function loadPdf(path, csvPath = null) {
+async function loadPdf(path, csvPath = null, page = 0) {
   $('modal-files').classList.add('hidden');
   try {
     setStatus(`Loading PDF...`);
@@ -1377,7 +1381,7 @@ async function loadPdf(path, csvPath = null) {
       body: JSON.stringify(body),
     });
     state.pdf = pdf;
-    await showPdfPage(0);
+    await showPdfPage(page);
     setStatus(`${pdf.pdf_name} (${pdf.total_balloons} balloons, ${pdf.circled_balloons} circled)`);
     toast(`Loaded PDF: ${pdf.page_count} page(s), ${pdf.total_balloons} balloons`, 'ok');
   } catch (e) {
@@ -1461,7 +1465,84 @@ $('btn-export-ap242').addEventListener('click', async () => {
 // ------------------------------------------------------------------ Measuring paths
 const measureUi = initMeasureUi({
   state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, applyProject, switchTab, quality: () => $('sel-quality').value,
+  onChange: () => measureStore.changed(),
 });
+
+// ------------------------------------------------------------------ Save and load a project file
+// Hands the features, paths and characteristics to the open model, so that they are saved or kept with it.
+async function keepMeasure() {
+  await measureUi.settled?.();
+  measureStore.write(measureUi.saveData?.() || null);
+}
+work.onChange = (unsaved) => $('unsaved-dot').classList.toggle('hidden', !unsaved);
+
+async function saveProject() {
+  if (activeJobId) return false;
+  try {
+    await keepMeasure();
+    const { job_id } = await apiJson('/api/project/save', { method: 'POST', body: JSON.stringify({ page: state.pdfPage }) });
+    const res = await pollJob(job_id, 'Saving Project');
+    downloadProject();
+    toast(`Saved ${res.name} (${res.size_mb} MB) to your downloads`, 'ok');
+    return true;
+  } catch (e) {
+    hideProgress();
+    toast(e.message, 'err');
+    return false;
+  }
+}
+
+function mayDiscard() { // asks when there is unsaved work; true means go on
+  if (!work.unsaved) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const box = $('modal-unsaved');
+    const answer = async (kind) => {
+      box.classList.add('hidden');
+      document.removeEventListener('keydown', onKey);
+      resolve(kind === 'save' ? await saveProject() : kind === 'drop');
+    };
+    const onKey = (e) => { if (e.key === 'Escape') answer('cancel'); };
+    document.addEventListener('keydown', onKey);
+    for (const kind of ['save', 'drop', 'cancel']) $(`btn-unsaved-${kind}`).onclick = () => answer(kind);
+    box.classList.remove('hidden');
+    $('btn-unsaved-save').focus();
+  });
+}
+
+async function openProject(file) {
+  if (/\.json$/i.test(file.name) && measureUi.loadFile) { await measureUi.loadFile(file); return; }
+  if (!(await mayDiscard())) return;
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const { job_id } = await apiJson('/api/project/open', { method: 'POST', body: fd });
+    await pollJob(job_id, 'Loading Project');
+    await clearProject(); // only now, so a damaged file leaves the open work alone
+    const p = await apiJson('/api/project/use', { method: 'POST' });
+    if (p.quality) $('sel-quality').value = p.quality;
+    if (p.pdf) await loadPdf(p.pdf, null, p.page);
+    if (p.step) await loadStep(p.step);
+    if ((!p.step || state.model) && (!p.pdf || state.pdf)) setStatus(`${file.name} · Ready`);
+  } catch (e) {
+    hideProgress();
+    toast(e.message, 'err');
+  }
+}
+
+$('btn-save-project').addEventListener('click', saveProject);
+$('inp-load-project').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) openProject(f);
+});
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return;
+  e.preventDefault();
+  document.activeElement?.blur(); // takes over a value that is still being typed
+  if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+  saveProject();
+});
+window.addEventListener('beforeunload', (e) => { if (work.unsaved) { e.preventDefault(); e.returnValue = ''; } });
 
 // ------------------------------------------------------------------ Boot
 async function boot() {

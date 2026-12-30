@@ -1,5 +1,5 @@
 // Answers the app's /api/... calls inside the browser, so the site needs no server.
-// Opened files stay in this tab's memory. Links and datums are kept in this browser's local storage.
+// Opened files and all work stay in this tab's memory until the user saves a project file.
 import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
 import { PdfDrawing } from './pdf-engine.js';
 
@@ -14,7 +14,7 @@ const realFetch = window.fetch.bind(window);
 
 const S = {
   steps: new Map(), pdfs: new Map(), csvs: new Map(), jobs: new Map(), meshes: new Map(),
-  model: null, pdf: null, key: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null,
+  model: null, pdf: null, pdfEntry: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null, lastProject: null,
 };
 S.steps.set(`${SAMPLE}.stp`, { name: `${SAMPLE}.stp`, sample: true, size: 0 });
 S.pdfs.set(`${SAMPLE}.pdf`, { name: `${SAMPLE}.pdf`, sample: true, size: 0 });
@@ -61,29 +61,35 @@ function startJob(run) {
   const t0 = Date.now();
   S.jobs.set(id, job);
   const tick = (pct, message) => { if (job.status === 'running') Object.assign(job, { pct, message, elapsed_s: (Date.now() - t0) / 1000 }); };
-  run(tick).then(
+  run(tick, job).then(
     (result) => { if (job.status === 'running') Object.assign(job, { status: 'done', pct: 100, message: 'Done', result }); },
     (e) => { if (job.status === 'running') Object.assign(job, { status: 'error', error: e.message }); },
   );
   return { job_id: id };
 }
 
-// ---------------------------------------------------------------- saved links
-const storeKey = (key) => `cad-pmi-links:${key}`;
-function readSaved(entry) {
-  try {
-    const raw = localStorage.getItem(storeKey(entry.key));
-    if (raw) { const p = JSON.parse(raw); return { links: p.links || {}, datums: p.datums || {}, pmi: p.pmi || {} }; }
-  } catch { /* unreadable storage: start clean */ }
-  return entry.sample ? { links: structuredClone(entry.links.links), datums: structuredClone(entry.links.datums), pmi: {} } : { links: {}, datums: {}, pmi: {} };
+// ---------------------------------------------------------------- the work on the open model
+// Nothing is kept in the browser: a refresh starts with the sample again, and work is kept in project files.
+function readWork(entry) { // the work stays with its model while the page is open, also when the mesh quality changes
+  entry.work ||= entry.sample
+    ? { links: structuredClone(entry.links.links), datums: structuredClone(entry.links.datums), pmi: {}, measure: null }
+    : { links: {}, datums: {}, pmi: {}, measure: null };
+  const { links, datums, pmi } = entry.work;
+  return { links, datums, pmi };
 }
+export const work = { unsaved: false, onChange: () => {} };
+function setUnsaved(v) { if (work.unsaved !== v) { work.unsaved = v; work.onChange(v); } }
 function save() {
   S.lastExport = null;
-  if (!S.key) return;
-  try {
-    localStorage.setItem(storeKey(S.key), JSON.stringify({ links: S.links, datums: S.datums, pmi: S.pmi }));
-  } catch { fail(507, 'This browser could not save your links. Export a CSV before you close the page.'); }
+  if (S.model) Object.assign(S.model.entry.work, { links: S.links, datums: S.datums, pmi: S.pmi });
+  setUnsaved(true);
 }
+// Features, paths and characteristics of the open model, for studio-ui.js.
+export const measureStore = {
+  read: () => S.model?.entry.work.measure || null,
+  write: (data) => { if (S.model?.entry.work && data) S.model.entry.work.measure = data; },
+  changed: () => setUnsaved(true),
+};
 const faceMap = () => (S.model ? S.model.meta.faces : null);
 function project() {
   const links = {};
@@ -96,15 +102,15 @@ function project() {
 function modelSummary() {
   if (!S.model) return null;
   const { faces, ...meta } = S.model.meta;
-  return { ...meta, name: S.model.name, path: S.model.name, cached: S.model.cached };
+  return { ...meta, name: S.model.name, path: S.model.entry.path || S.model.name, uid: S.model.entry.key, cached: S.model.cached };
 }
-async function stepFile(entry) {
+async function stepFile(entry) { // or the drawing
   if (!entry.file) entry.file = await (await grab(entry.name)).blob();
   return entry.file;
 }
 async function loadModel({ path, quality }, tick) {
   const entry = S.steps.get(path) || fail(404, `File not found: ${path}`);
-  entry.key ||= entry.sample ? `sample:${entry.name}` : `${entry.name}:${entry.size}`;
+  entry.key ||= `${entry.name}#${nextId++}`;
   const meshKey = `${entry.key}:${quality}`;
   if (entry.sample) entry.links ||= await (await grab(`${SAMPLE}.links.json`)).json();
   let mesh = S.meshes.get(meshKey);
@@ -119,24 +125,25 @@ async function loadModel({ path, quality }, tick) {
   }
   S.meshes.clear(); // keep one mesh, to limit memory
   S.meshes.set(meshKey, mesh);
-  return { entry, mesh, cached };
+  return { entry, mesh, cached, quality };
 }
-function useModel({ entry, mesh, cached }) {
-  S.model = { name: entry.name, entry, meta: mesh.meta, buf: mesh.buf, faceIds: mesh.faceIds, cached };
-  S.key = entry.key;
-  Object.assign(S, readSaved(entry), { lastExport: null });
+function useModel({ entry, mesh, cached, quality }) {
+  S.model = { name: entry.name, entry, quality, meta: mesh.meta, buf: mesh.buf, faceIds: mesh.faceIds, cached };
+  Object.assign(S, readWork(entry), { lastExport: null });
   return modelSummary();
 }
 async function loadPdf({ path, csv_path: csvPath, scale }) {
   const entry = S.pdfs.get(path) || fail(404, `File not found: ${path}`);
-  const bytes = entry.sample ? await (await grab(entry.name)).arrayBuffer() : await entry.file.arrayBuffer();
+  const bytes = await (await stepFile(entry)).arrayBuffer();
   let pdf;
   try { pdf = await PdfDrawing.open(entry.name, new Uint8Array(bytes), scale || 1.5); } catch (e) {
     fail(400, e?.name === 'PasswordException' ? 'This PDF is password protected' : `Could not open this PDF: ${e.message}`);
   }
   if (S.pdf) S.pdf.close();
   S.pdf = pdf;
-  if (csvPath) S.prefill = S.csvs.get(csvPath) || {};
+  S.pdfEntry = entry;
+  if (entry.prefill) S.prefill = entry.prefill;
+  else if (csvPath) S.prefill = S.csvs.get(csvPath) || {};
   else S.prefill = entry.sample ? parseCsv(await (await grab(`${SAMPLE}.csv`)).text()) : {};
   return pdf.summary();
 }
@@ -154,8 +161,66 @@ async function exportStep(pmi, tick) {
   return { size_dimensions: res.counts.dims, datums: res.counts.datums, gdt_frames: res.counts.gdt, callouts: res.counts.callouts || 0, views: res.counts.views || 0,
     size_mb: (res.blob.size / 1e6).toFixed(2), notes: res.notes };
 }
+// ---------------------------------------------------------------- project files
+let fileWorker = null;
+function projectFile(msg, tick, job) { // packs or unpacks a project file outside the page's own thread
+  fileWorker ||= new Worker(new URL('./project-file.js', import.meta.url), { type: 'module' });
+  const w = fileWorker;
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const end = (settle, v) => { w.removeEventListener('message', hear); w.removeEventListener('error', lost); clearInterval(watch); settle(v); };
+    const stop = (why) => { w.terminate(); if (fileWorker === w) fileWorker = null; end(reject, new Error(why)); };
+    const hear = ({ data }) => {
+      if (data.id !== id) return;
+      if ('pct' in data) tick(data.pct, data.message);
+      else if (data.error) end(reject, new Error(data.error));
+      else end(resolve, data.result);
+    };
+    const lost = () => stop('The project file could not be read or written in this browser');
+    const watch = setInterval(() => { if (job.status !== 'running') stop('Cancelled'); }, 300);
+    w.addEventListener('message', hear);
+    w.addEventListener('error', lost);
+    w.postMessage({ id, ...msg });
+  });
+}
+async function saveProject({ page }, tick, job) {
+  if (!S.model && !S.pdf) fail(400, 'There is nothing to save yet. Open a CAD model or a drawing first.');
+  const m = S.model;
+  const name = m?.name || S.pdfEntry.name;
+  const text = JSON.stringify({ links: S.links, datums: S.datums, pmi: S.pmi, prefill: S.prefill, measure: m?.entry.work.measure || null });
+  setUnsaved(false); // a change made while the file is being written counts as unsaved again
+  try {
+    const blob = await projectFile({ save: {
+      ...JSON.parse(text),
+      model: m && { name: m.name, file: await stepFile(m.entry), key: m.entry.key, quality: m.quality, mesh: new Blob([m.buf]), meta: m.meta, faceIds: m.faceIds },
+      drawing: S.pdf && { name: S.pdfEntry.name, file: await stepFile(S.pdfEntry), key: `drawing#${S.pdfEntry.id ||= nextId++}`, page: page || 0 },
+    } }, tick, job);
+    S.lastProject = { name: `${name.replace(/\.[^.]+$/, '')}.cadpmi`, blob };
+    return { name: S.lastProject.name, size_mb: (blob.size / 1e6).toFixed(blob.size < 1e7 ? 2 : 0) };
+  } catch (e) { setUnsaved(true); throw e; }
+}
+async function openProject(file, tick, job) { // reads the whole file first, so a bad file changes nothing
+  const p = await projectFile({ open: file }, tick, job);
+  if (job.status !== 'running') return null; // cancelled
+  const keep = (store, item, extra) => {
+    const path = `project:${item.name}`;
+    store.set(path, { name: item.name, path, file: item.file, size: item.file.size, ...extra });
+    return path;
+  };
+  return () => { // called after the old project is closed
+    const out = { step: null, pdf: null, page: p.drawing?.page || 0, quality: p.model?.quality || null };
+    if (p.drawing) out.pdf = keep(S.pdfs, p.drawing, { prefill: p.prefill });
+    if (p.model) {
+      const key = `${p.model.name}#${nextId++}`;
+      out.step = keep(S.steps, p.model, { key, work: { links: p.links, datums: p.datums, pmi: p.pmi, measure: p.measure } });
+      if (p.model.mesh) S.meshes.set(`${key}:${p.model.quality}`, p.model.mesh);
+    }
+    return out;
+  };
+}
+let openedProject = null;
 const ids = (a) => [...new Set((a || []).map(Number))].sort((x, y) => x - y);
-const listing = (m) => [...m.values()].map((e) => ({ name: e.name, path: e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
+const listing = (m) => [...m.values()].map((e) => ({ name: e.name, path: e.path || e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
 
 const routes = [
   ['GET', /^\/api\/meta\/gdt$/, () => ({ kinds: GDT_KINDS.map(([id, label, symbol, datums]) => ({ id, label, symbol, datums })) })],
@@ -177,15 +242,22 @@ const routes = [
     const { file, store } = keepUpload(b, kind);
     store.set(file.name, kind === 'csv' ? parseCsv(await file.text()) : { name: file.name, file, size: file.size });
     if (kind === 'csv') S.prefill = store.get(file.name);
+    setUnsaved(true);
     return { name: file.name, path: file.name };
   }],
   ['POST', /^\/api\/pdf\/load$/, (_, b) => loadPdf(b)],
   ['GET', /^\/api\/pdf\/prefill\/(\d+)$/, ([n]) => (S.prefill[n] ? { found: true, row: S.prefill[n], gdt_guess: guessGdt(S.prefill[n]) } : { found: false })],
   ['POST', /^\/api\/project\/reset$/, () => {
     if (S.pdf) S.pdf.close();
-    Object.assign(S, { model: null, pdf: null, key: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null });
+    [...S.steps.values()].forEach((e) => { e.work = null; });
+    S.meshes.clear();
+    setUnsaved(false);
+    Object.assign(S, { model: null, pdf: null, pdfEntry: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null });
     return { ok: true, project: project() };
   }],
+  ['POST', /^\/api\/project\/save$/, (_, b) => startJob((tick, job) => saveProject(b || {}, tick, job))],
+  ['POST', /^\/api\/project\/open$/, (_, b) => startJob(async (tick, job) => { openedProject = await openProject(b.get('file'), tick, job); return {}; })],
+  ['POST', /^\/api\/project\/use$/, () => { const use = openedProject || fail(400, 'Open a project file first'); openedProject = null; return use(); }],
   ['GET', /^\/api\/project$/, project],
   ['GET', /^\/api\/project\/validate$/, () => ({ issues: validateLinks(S.links, S.datums, faceMap()) })],
   ['POST', /^\/api\/project\/link$/, (_, b) => {
@@ -243,4 +315,5 @@ function download(name, blob) {
 export const pageUrl = (p) => S.pdf.pageUrl(p);
 export const downloadCsv = () => download('balloon_links.csv', new Blob([`\uFEFF${formatLinksCsv(S.links, S.datums)}`], { type: 'text/csv' }));
 export const downloadStep = () => { if (S.lastExport) download(S.lastExport.name, S.lastExport.blob); };
+export const downloadProject = () => { if (S.lastProject) download(S.lastProject.name, S.lastProject.blob); S.lastProject = null; };
 export const samplePaths = { step: `${SAMPLE}.stp`, pdf: `${SAMPLE}.pdf` };

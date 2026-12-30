@@ -2,7 +2,13 @@
 
 Link the balloons on a drawing to the faces of a STEP model, define datums and GD&T, and export AP242 with the PMI attached.
 
-Everything runs in the browser. Files you open are not uploaded, and links are saved only in the browser you use. The site opens with an invented sample bracket.
+Everything runs in the browser. Files you open are not uploaded. The site always opens with an invented sample bracket.
+
+## Save and load a project
+
+**Save Project** (Ctrl+S) puts everything in one `.cadpmi` file on your computer: the STEP file, the drawing, links, datums, features, paths, characteristics, callouts and saved views. **Load Project** opens it again. The 3D view is in the file too, so a large model opens much faster than from its STEP file. The app keeps nothing in the browser, so save before you leave. It warns you when there is unsaved work.
+
+A `.cadpmi` file is an ordinary zip file. Rename it to `.zip` to take the STEP file and the drawing out.
 
 ## Features, paths and characteristics for a CMM
 
@@ -18,7 +24,6 @@ The program is not proven on a machine. Moves are checked against the part only,
 
 - STEP files up to 1.5 GB can be opened. Parts are read in small pieces, several at once. In testing on 4 processor cores, a made-up 190 MB file with 29,000 faces opened in about 100 seconds and used about 1.5 GB of memory.
 - Assemblies (files with placed components) are still read in one step. Large ones are slow and can run out of memory.
-- Links are tied to the model's file name and size in one browser. Export a CSV to keep a copy.
 - Linear and angle sizes are not written to AP242. Use "Distance" for a linear dimension between faces.
 
 ## Run it locally

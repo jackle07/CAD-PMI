@@ -22,12 +22,14 @@
       <div class="brand">
         <span class="brand-mark">⌖</span>
         <span class="brand-title">CAD PMI Studio</span>
-        <span class="badge badge-subtle" title="Files you open stay on your computer. Links are saved in this browser.">Runs in your browser</span>
+        <span class="badge badge-subtle" title="Files you open stay on your computer. Use Save Project to keep your work.">Runs in your browser</span>
       </div>
 
       <div class="toolbar-group">
         <button id="btn-new-project" class="btn btn-primary" title="Clear workspace and start a new project">+ New Project</button>
-        <button id="btn-open-modal" class="btn" title="Open existing workspace files">Open Files</button>
+        <button id="btn-open-modal" class="btn" title="Open a CAD model or a drawing">Open Files</button>
+        <button id="btn-save-project" class="btn" title="Save the CAD, the drawing and all your work in one file (Ctrl+S)">Save Project<span id="unsaved-dot" class="unsaved-dot hidden" title="You have unsaved work"></span></button>
+        <label class="btn" title="Continue from a project file you saved before">Load Project<input id="inp-load-project" type="file" accept=".cadpmi,.json" class="visually-hidden" /></label>
         <select id="sel-quality" class="select" title="Mesh tessellation quality">
           <option value="draft">Draft mesh</option>
           <option value="medium" selected>Medium mesh</option>
@@ -378,6 +380,21 @@
             </div>
             <div id="list-pdfs" class="file-list"></div>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unsaved work -->
+  <div id="modal-unsaved" class="modal-backdrop hidden" role="dialog" aria-labelledby="unsaved-title">
+    <div class="modal modal-small">
+      <div class="modal-header"><h3 id="unsaved-title">Save your work first?</h3></div>
+      <div class="modal-body">
+        <p>This project has changes that are not saved. They will be lost if you continue without saving.</p>
+        <div class="field-row unsaved-actions">
+          <button id="btn-unsaved-cancel" class="btn">Cancel</button>
+          <button id="btn-unsaved-drop" class="btn btn-danger">Continue without saving</button>
+          <button id="btn-unsaved-save" class="btn btn-primary">Save project</button>
         </div>
       </div>
     </div>
