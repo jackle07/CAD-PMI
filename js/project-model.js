@@ -1,6 +1,6 @@
 // The measuring project: features, constructions, measuring paths, datums and characteristics.
 // Pure logic with no page access, so it can be tested in Node and shared by both versions.
-import { parseToleranceStrict, toFloat, GDT_KINDS } from './project-core.js';
+import { parseToleranceStrict, splitTolerance, toFloat, GDT_KINDS } from './project-core.js';
 import { evaluate } from './formula.js';
 
 export const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -480,9 +480,9 @@ export function checkCharacteristic(project, c) { // plain messages; empty when 
     for (const r of refs) if (!project.datums[r]) out.push(`Datum ${r} is not set on a feature yet`);
   } else {
     const nom = toFloat(c.nominal); const tol = parseToleranceStrict(c.tolerance);
-    if (nom === null) out.push('type the nominal'); if (!tol) out.push('type the tolerance, like ±0.2 or +0.2/-0');
+    if (nom === null) out.push('type the nominal'); if (!tol) out.push(splitTolerance(c.tolerance) ? 'the upper tolerance is below the lower one' : 'type the upper and lower tolerance');
     const cad = cadValue(project, c);
-    if (nom !== null && cad !== null && !out.length && Math.abs(cad - nom) > Math.max(0.05, ...(tol || [0]))) out.push(`the CAD value is ${cad.toFixed(3)}, but the nominal is ${nom}`);
+    if (nom !== null && cad !== null && !out.length && Math.abs(cad - nom) > Math.max(0.05, ...(tol || [0]).map(Math.abs))) out.push(`the CAD value is ${cad.toFixed(3)}, but the nominal is ${nom}`);
   }
   return out;
 }

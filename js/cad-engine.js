@@ -253,7 +253,7 @@ export class CadEngine {
       obj.SetType(type);
       obj.SetValue(value);
       const tol = parseToleranceStrict(tolText);
-      if (tol) { obj.SetLowerTolValue(tol[0]); obj.SetUpperTolValue(tol[1]); }
+      if (tol) { obj.SetLowerTolValue(-tol[0]); obj.SetUpperTolValue(tol[1]); }
       oc.XCAFDoc_Dimension.Set(label).get().SetObject(new oc.Handle_XCAFDimTolObjects_DimensionObject_2(obj));
       dimTol.SetDimension_1(seq(from), seq(to), label);
       counts.dims++;
