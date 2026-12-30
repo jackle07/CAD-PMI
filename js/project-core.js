@@ -154,11 +154,13 @@ const csvCell = (v) => {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-export function formatLinksCsv(links, datums) {
+// open: balloons that have no link yet, as { number: what was read from the drawing }
+export function formatLinksCsv(links, datums, open = {}) {
   const rows = [['balloon', 'callout', 'dim_type', 'nominal', 'tolerance', 'gdt_summary', 'faces', 'faces2',
     'reviewed', 'text_on_drawing', 'check_result']];
-  for (const n of Object.keys(links).map(Number).sort((a, b) => a - b)) {
+  for (const n of [...Object.keys(links), ...Object.keys(open)].map(Number).sort((a, b) => a - b)) {
     const L = links[n];
+    if (!L) { const r = open[n] || {}; rows.push([n, r.gdt ? 'gdt' : '', r.dim_type, r.nominal, r.tolerance, '', '', '', 'no', r.text_on_drawing, 'not linked yet']); continue; }
     rows.push([n, L.callout || 'size', L.dim_type, L.nominal, L.tolerance, calloutText(L), (L.faces || []).join(' '),
       (L.faces2 || []).join(' '), L.reviewed === false ? 'no' : 'yes', L.text_on_drawing, L.verdict]);
   }

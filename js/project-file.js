@@ -94,7 +94,7 @@ async function writeProject(p, report = () => {}) {
   const about = {
     app: APP, version: PROJECT_VERSION, saved: new Date().toISOString(), units: 'mm',
     model: m && { name: m.name, file: `cad/${m.name}`, quality: m.quality, view: 1 },
-    drawing: d && { name: d.name, file: `drawing/${d.name}`, page: d.page },
+    drawing: d && { name: d.name, file: `drawing/${d.name}`, page: d.page, marks: d.marks },
     balloon_table: p.prefill, links: p.links, datums: p.datums, pmi: p.pmi, measure: p.measure,
   };
   const files = [['project.json', new Blob([JSON.stringify(about, null, 1)])]];

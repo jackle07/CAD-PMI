@@ -2,6 +2,7 @@
 // Opened files and all work stay in this tab's memory until the user saves a project file.
 import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
 import { convertLinks } from './laptop-links.js';
+import { balloonedPdf, freePlace, parseDimension, readAt } from './balloons.js';
 import { PdfDrawing } from './pdf-engine.js';
 
 const SAMPLE = 'sample-bracket';
@@ -19,7 +20,8 @@ const S = {
 };
 S.steps.set(`${SAMPLE}.stp`, { name: `${SAMPLE}.stp`, sample: true, size: 0 });
 S.steps.set('example', { name: `${SAMPLE}.stp`, path: 'example', sample: true, example: true, size: 0 }); // the same part, already linked
-S.pdfs.set(`${SAMPLE}.pdf`, { name: `${SAMPLE}.pdf`, sample: true, size: 0 });
+S.pdfs.set('sample-drawing.pdf', { name: 'sample-drawing.pdf', sample: true, plain: true, size: 0 });
+S.pdfs.set(`${SAMPLE}.pdf`, { name: `${SAMPLE}.pdf`, sample: true, size: 0 }); // with balloons
 
 class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const fail = (status, msg) => { throw new ApiError(status, msg); };
@@ -97,7 +99,7 @@ const faceMap = () => (S.model ? S.model.meta.faces : null);
 function project() {
   const links = {};
   for (const [n, L] of Object.entries(S.links)) links[n] = { ...L, summary: calloutText(L) };
-  return { links, datums: S.datums, pmi: S.pmi, prefill_count: Object.keys(S.prefill).length,
+  return { links, datums: S.datums, pmi: S.pmi, marks: S.pdf?.marks || null, drawing: S.pdfEntry?.key || null, prefill_count: Object.keys(S.prefill).length,
     validation: validateLinks(S.links, S.datums, faceMap()), last_export: null };
 }
 
@@ -148,11 +150,13 @@ async function loadPdf({ path, csv_path: csvPath, scale }) {
   }
   if (S.pdf) S.pdf.close();
   S.pdf = pdf;
+  entry.key ||= `drawing#${nextId++}`;
   S.pdfEntry = entry;
+  if (entry.marks) pdf.marks = entry.marks;
   if (!entry.sample && S.model?.entry.sample) Object.assign(S, { model: null, links: {}, datums: {}, pmi: {}, lastExport: null });
   if (entry.prefill) S.prefill = entry.prefill;
   else if (csvPath) S.prefill = S.csvs.get(csvPath) || {};
-  else S.prefill = entry.sample ? parseCsv(await (await grab(`${SAMPLE}.csv`)).text()) : {};
+  else S.prefill = entry.sample && !entry.plain ? parseCsv(await (await grab(`${SAMPLE}.csv`)).text()) : {};
   return pdf.summary();
 }
 function keepUpload(body, kind) {
@@ -160,6 +164,38 @@ function keepUpload(body, kind) {
   const [store, exts] = { model: [S.steps, ['.stp', '.step']], pdf: [S.pdfs, ['.pdf']], csv: [S.csvs, ['.csv']] }[kind];
   if (!file || !exts.some((x) => file.name.toLowerCase().endsWith(x))) fail(400, `Only ${exts.join(' / ')} files are accepted.`);
   return { file, store };
+}
+// ---------------------------------------------------------------- the user's own balloons on the drawing
+const needPdf = () => S.pdf || fail(400, 'Open a drawing first');
+function setMarks(marks) {
+  const list = (Array.isArray(marks?.mine) ? marks.mine : []).filter((b) => b.n > 0 && S.pdf.pages[b.page]);
+  S.pdf.marks = { mine: list, removed: marks?.removed || [] };
+  S.pdfEntry.marks = S.pdf.marks;
+}
+function placeBalloon({ page, x, y, n }) { // reads the dimension at the clicked point and puts a balloon next to it
+  const pdf = needPdf();
+  const words = pdf.words[page];
+  const read = readAt(words, x, y);
+  const size = pdf.pages[page];
+  const r = Math.max(13, Math.min(60, read ? read.size * 1.15 : Math.max(size.width, size.height) / 130));
+  const seen = pdf.summary().pages[page];
+  const [cx, cy] = freePlace(x, y, r, { words, balloons: seen.balloons, width: size.width, height: size.height });
+  const [ax, ay] = [x, y];
+  setMarks({ ...pdf.marks, mine: [...pdf.marks.mine, { n, page, cx, cy, r, ax, ay, row: parseDimension(read?.text || '') }] });
+  save();
+  return pdf.summary();
+}
+function rowOf(n) {
+  const mark = S.pdf?.marks.mine.find((b) => b.n === n);
+  return mark && (mark.row?.text_on_drawing || mark.row?.nominal) ? mark.row : S.prefill[n] || (mark ? mark.row : null);
+}
+async function saveBallooned() {
+  const pdf = needPdf();
+  if (!pdf.marks.mine.length) fail(400, 'Place a balloon first. Balloons that are printed on the drawing are already in the PDF.');
+  const bytes = await (await stepFile(S.pdfEntry)).arrayBuffer();
+  const blob = await balloonedPdf(bytes, pdf.marks.mine, (p, x, y) => pdf.toPdf(p, x, y));
+  download(`${S.pdfEntry.name.replace(/\.pdf$/i, '')}_ballooned.pdf`, blob);
+  return { count: pdf.marks.mine.length };
 }
 async function exportStep(pmi, tick) {
   const { entry } = S.model;
@@ -202,7 +238,7 @@ async function saveProject({ page }, tick, job) {
     const blob = await projectFile({ save: {
       ...JSON.parse(text),
       model: m && { name: m.name, file: await stepFile(m.entry), key: m.entry.key, quality: m.quality, mesh: new Blob([m.buf]), meta: m.meta, faceIds: m.faceIds },
-      drawing: S.pdf && { name: S.pdfEntry.name, file: await stepFile(S.pdfEntry), key: `drawing#${S.pdfEntry.id ||= nextId++}`, page: page || 0 },
+      drawing: S.pdf && { name: S.pdfEntry.name, file: await stepFile(S.pdfEntry), key: S.pdfEntry.key, marks: S.pdf.marks, page: page || 0 },
     } }, tick, job);
     S.lastProject = { name: `${name.replace(/\.[^.]+$/, '')}.cadpmi`, blob };
     return { name: S.lastProject.name, size_mb: (blob.size / 1e6).toFixed(blob.size < 1e7 ? 2 : 0) };
@@ -218,7 +254,7 @@ async function openProject(file, tick, job) { // reads the whole file first, so 
   };
   return () => { // called after the old project is closed
     const out = { step: null, pdf: null, page: p.drawing?.page || 0, quality: p.model?.quality || null };
-    if (p.drawing) out.pdf = keep(S.pdfs, p.drawing, { prefill: p.prefill });
+    if (p.drawing) out.pdf = keep(S.pdfs, p.drawing, { prefill: p.prefill, marks: p.drawing.marks });
     if (p.model) {
       const key = `${p.model.name}#${nextId++}`;
       out.step = keep(S.steps, p.model, { key, work: { links: p.links, datums: p.datums, pmi: p.pmi, measure: p.measure } });
@@ -266,10 +302,14 @@ const routes = [
     return { name: file.name, path: file.name };
   }],
   ['POST', /^\/api\/pdf\/load$/, (_, b) => loadPdf(b)],
-  ['GET', /^\/api\/pdf\/prefill\/(\d+)$/, ([n]) => (S.prefill[n] ? { found: true, row: S.prefill[n], gdt_guess: guessGdt(S.prefill[n]) } : { found: false })],
+  ['GET', /^\/api\/pdf\/prefill\/(\d+)$/, ([n]) => { const row = rowOf(Number(n)); return row ? { found: Boolean(row.text_on_drawing || row.nominal), row, gdt_guess: guessGdt(row) } : { found: false }; }],
+  ['POST', /^\/api\/pdf\/balloon$/, (_, b) => placeBalloon(b)],
+  ['POST', /^\/api\/pdf\/marks$/, (_, b) => { needPdf(); setMarks(b); save(); return S.pdf.summary(); }],
+  ['POST', /^\/api\/pdf\/ballooned$/, saveBallooned],
   ['POST', /^\/api\/project\/reset$/, () => {
     if (S.pdf) S.pdf.close();
     [...S.steps.values()].forEach((e) => { e.work = null; });
+    [...S.pdfs.values()].forEach((e) => { e.marks = null; });
     S.meshes.clear();
     setUnsaved(false);
     Object.assign(S, { model: null, pdf: null, pdfEntry: null, links: {}, datums: {}, pmi: {}, prefill: {}, lastExport: null });
@@ -281,10 +321,10 @@ const routes = [
   ['POST', /^\/api\/project\/use$/, () => { const use = openedProject || fail(400, 'Open a project file first'); openedProject = null; return use(); }],
   ['GET', /^\/api\/project$/, project],
   ['POST', /^\/api\/project\/restore$/, (_, b) => { // undo and redo
-    if (!S.model) fail(400, 'Load a STEP model first');
-    Object.assign(S, { links: b.links, datums: b.datums, pmi: b.pmi });
+    if (S.model) Object.assign(S, { links: b.links, datums: b.datums, pmi: b.pmi });
+    if (S.pdf && b.marks && b.drawing === S.pdfEntry.key) setMarks(b.marks);
     save();
-    return project();
+    return { ...project(), pdf: S.pdf ? S.pdf.summary() : null };
   }],
   ['GET', /^\/api\/project\/validate$/, () => ({ issues: validateLinks(S.links, S.datums, faceMap()) })],
   ['POST', /^\/api\/project\/link$/, (_, b) => {
@@ -340,7 +380,7 @@ function download(name, blob) {
 }
 
 export const pageUrl = (p) => S.pdf.pageUrl(p);
-export const downloadCsv = () => download('balloon_links.csv', new Blob([`\uFEFF${formatLinksCsv(S.links, S.datums)}`], { type: 'text/csv' }));
+export const downloadCsv = () => download('balloon_links.csv', new Blob([`\uFEFF${formatLinksCsv(S.links, S.datums, Object.fromEntries((S.pdf?.marks.mine || []).filter((b) => !S.links[b.n]).map((b) => [b.n, b.row])))}`], { type: 'text/csv' }));
 export const downloadStep = () => { if (S.lastExport) download(S.lastExport.name, S.lastExport.blob); };
 export const downloadProject = () => { if (S.lastProject) download(S.lastProject.name, S.lastProject.blob); S.lastProject = null; };
-export const samplePaths = { example: 'example', step: `${SAMPLE}.stp`, pdf: `${SAMPLE}.pdf` };
+export const samplePaths = { example: 'example', step: `${SAMPLE}.stp`, plain: 'sample-drawing.pdf', pdf: `${SAMPLE}.pdf` };

@@ -26,6 +26,15 @@ function pathBox(data, m) {
   return boxes;
 }
 
+// GD&T fonts keep their symbols on plain letters (the AutoCAD gdt layout, which other CAD programs also use).
+const GDT_LETTERS = { a: '∠', b: '⊥', c: '⏥', d: '⌓', e: '○', f: '∥', g: '⌭', h: '↗', i: '⌯', j: '⌖', k: '⌒', l: 'Ⓛ', m: 'Ⓜ', n: 'Ø', p: 'Ⓟ', r: '◎', t: '⌰', u: '⏤' };
+function gdtText(page, item) {
+  if (!/[a-u]/.test(item.str)) return item.str;
+  let name = '';
+  try { name = page.commonObjs.get(item.fontName)?.name || ''; } catch { /* font not loaded */ }
+  return /gdt/i.test(name) ? item.str.replace(/[a-u]/g, (c) => GDT_LETTERS[c] || c) : item.str;
+}
+
 async function findCircles(page, viewport) {
   const { OPS } = pdfjs;
   const ops = await page.getOperatorList();
@@ -42,7 +51,7 @@ async function findCircles(page, viewport) {
     else if (fn === OPS.paintFormXObjectBegin) { stack.push(m); if (args[0]) m = mul(m, args[0]); }
     else if (fn === OPS.paintFormXObjectEnd) m = stack.pop() || viewport.transform;
     else if (fn === OPS.constructPath) {
-      if (++paths > 25000) return []; // very dense sheets: skip circle detection, as the desktop app does
+      if (++paths > 25000) return null; // very dense sheets: skip circle detection, as the desktop app does
       for (const data of args[1] || []) {
         if (!data || !data.length) continue;
         for (const b of pathBox(data, m)) {
@@ -67,6 +76,7 @@ export class PdfDrawing {
       standardFontDataUrl: asset('standard_fonts/'), wasmUrl: asset('wasm/'), isEvalSupported: false });
     self.doc = await self.task.promise;
     self.pages = [];
+    self.marks = { mine: [], removed: [] }; // the user's own balloons, and printed numbers that are not balloons
     self.index = new Map();
     for (let p = 0; p < self.doc.numPages; p++) await self.scan(p);
     return self;
@@ -75,7 +85,10 @@ export class PdfDrawing {
   async scan(p) {
     const page = await this.doc.getPage(p + 1);
     const vp = page.getViewport({ scale: this.scale });
-    const circles = await findCircles(page, vp);
+    const seen = await findCircles(page, vp);
+    if (!seen) this.dense = true;
+    const circles = seen || [];
+    const words = [];
     const found = new Map();
     const { items } = await page.getTextContent();
     for (const it of items) {
@@ -86,6 +99,7 @@ export class PdfDrawing {
       const dir = Math.hypot(m[0], m[1]) || 1;
       const [ux, uy] = [m[0] / dir, m[1] / dir];
       const [nx, ny] = [m[2] / size, m[3] / size];
+      words.push({ s: gdtText(page, it), x: m[4], y: m[5], u: [ux, uy], v: [nx, ny], size, len });
       for (const w of it.str.matchAll(/\S+/g)) {
         if (!/^\d+$/.test(w[0])) continue;
         const n = Number(w[0]);
@@ -98,11 +112,14 @@ export class PdfDrawing {
         for (const [x, y, cr] of circles) {
           if (Math.hypot(cx - x, cy - y) <= cr * 0.65 && r <= cr * 1.45) { [cx, cy, r, circled] = [x, y, cr, true]; break; }
         }
-        const e = { n, page: p, cx: +cx.toFixed(1), cy: +cy.toFixed(1), r: +r.toFixed(1), circled };
-        if (!found.has(n) || circled) found.set(n, e);
-        if (!this.index.has(n) || (circled && !this.index.get(n).circled)) this.index.set(n, e);
+        const edge = Math.min(cx, cy, vp.width - cx, vp.height - cy) < 0.035 * Math.max(vp.width, vp.height); // zone numbers in the border
+        const e = { n, page: p, cx: +cx.toFixed(1), cy: +cy.toFixed(1), r: +r.toFixed(1), circled, edge };
+        if (!found.has(n) || circled || (found.get(n).edge && !edge)) found.set(n, e);
+        if (!this.index.has(n) || (circled && !this.index.get(n).circled) || (this.index.get(n).edge && !edge)) this.index.set(n, e);
       }
     }
+    this.words ||= [];
+    this.words[p] = words;
     this.pages.push({ page: p, width: +vp.width.toFixed(1), height: +vp.height.toFixed(1),
       balloons: [...found.values()].sort((a, b) => a.n - b.n) });
     page.cleanup();
@@ -125,10 +142,30 @@ export class PdfDrawing {
     return url;
   }
 
-  summary() {
+  // Printed numbers that count as balloons. On a drawing without circles, plain numbers are dimensions and not
+  // balloons, unless they run 1, 2, 3... or the drawing was too dense to look for circles.
+  printed() {
     const all = [...this.index.values()];
+    let run = 0;
+    for (let k = 1, hit = 0; k <= 9999 && k - hit < 4 + k * 0.2; k++) { if (this.index.has(k) && !this.index.get(k).edge) { hit++; if (hit >= k * 0.8) run = k; } }
+    const keep = this.dense || run >= 8 || all.some((b) => b.circled);
+    const off = new Set(this.marks.removed);
+    const mine = new Set(this.marks.mine.map((b) => b.n));
+    return (b) => keep && !off.has(`${b.page}:${b.n}`) && !mine.has(b.n);
+  }
+
+  async toPdf(p, x, y) {
+    const page = await this.doc.getPage(p + 1);
+    return page.getViewport({ scale: this.scale }).convertToPdfPoint(x, y);
+  }
+
+  summary() {
+    const ok = this.printed();
+    const { mine } = this.marks;
+    const pages = this.pages.map((p) => ({ ...p, balloons: [...p.balloons.filter(ok), ...mine.filter((b) => b.page === p.page).map((b) => ({ ...b, mine: true, circled: true }))].sort((a, b) => a.n - b.n) }));
+    const all = [...[...this.index.values()].filter(ok), ...mine.map(() => ({ circled: true }))];
     return { pdf_name: this.name, pdf_path: this.name, page_count: this.pages.length, scale: this.scale,
-      total_balloons: all.length, circled_balloons: all.filter((b) => b.circled).length, pages: this.pages };
+      total_balloons: all.length, circled_balloons: all.filter((b) => b.circled).length, pages, marks: this.marks };
   }
 
   close() {

@@ -14,3 +14,4 @@
 !data/sample-bracket.csv
 !data/sample-bracket.links.json
 *.cadpmi
+!data/sample-drawing.pdf

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { parseDimension } from './js/balloons.js';
 import { initMeasureUi } from './js/studio-ui.js';
 import { downloadCsv, downloadProject, downloadStep, measureStore, pageUrl, samplePaths, work } from './js/browser-api.js';
 import { createPmiView } from './js/pmi-view.js';
@@ -650,7 +651,7 @@ async function showPdfPage(pageNum, centerBalloonObj = null) {
 function renderPdfOverlays() {
   const box = $('pdf-overlays');
   box.innerHTML = '';
-  if (!state.pdf) return;
+  if (!state.pdf) { $('balloon-bar').classList.add('hidden'); return; }
   const meta = state.pdf.pages[state.pdfPage];
   if (!meta) return;
   const onlyCircled = $('chk-circled-only').checked;
@@ -660,6 +661,7 @@ function renderPdfOverlays() {
     el.className = 'balloon-hit';
     el.title = `Balloon ${b.n}${b.circled ? ' (circled)' : ''}`;
     if (b.circled) el.classList.add('circled');
+    if (b.mine) drawOwnBalloon(el, b, box);
     const L = state.links[String(b.n)];
     if (L) el.classList.add(L.reviewed === false ? 'linked-unreviewed' : 'linked-reviewed');
     if (b.n === state.curBalloon) el.classList.add('selected');
@@ -669,16 +671,19 @@ function renderPdfOverlays() {
     el.style.height = `${b.r * 2}px`;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (dragged) { dragged = false; return; }
       selectBalloon(b.n, false);
     });
     box.appendChild(el);
   }
+  showBalloonBar();
 }
 
 let pdfDragging = false;
 let pdfDragStart = [0, 0, 0, 0];
 pdfVp.addEventListener('pointerdown', (e) => {
-  if (e.target.classList.contains('balloon-hit') || e.target.closest('button, a, input, label, .empty-state')) return;
+  if (placing) return; // a click places a balloon
+  if (e.target.classList.contains('balloon-hit') || e.target.closest('.balloon-bar, .balloon-anchor') || e.target.closest('button, a, input, label, .empty-state')) return;
   pdfDragging = true;
   pdfDragStart = [e.clientX, e.clientY, state.pdfPanX, state.pdfPanY];
   pdfVp.setPointerCapture(e.pointerId);
@@ -717,6 +722,195 @@ $('btn-go-balloon').addEventListener('click', () => {
 $('inp-go-balloon').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') $('btn-go-balloon').click();
 });
+
+// ------------------------------------------------------------------ The user's own balloons on the drawing
+let placing = false;
+let dragged = false;
+const svgNs = 'http://www.w3.org/2000/svg';
+const markOf = (n) => state.pdf?.marks?.mine.find((b) => b.n === n);
+const pdfPoint = (e) => { const r = pdfVp.getBoundingClientRect(); return [(e.clientX - r.left - state.pdfPanX) / state.pdfZoom, (e.clientY - r.top - state.pdfPanY) / state.pdfZoom]; };
+
+function drawOwnBalloon(el, b, box) {
+  el.classList.add('own');
+  el.title = `Balloon ${b.n}. Drag it to move it.`;
+  el.textContent = b.n;
+  el.style.fontSize = `${b.r * (b.n > 99 ? 0.85 : 1.1)}px`;
+  const d = Math.hypot(b.ax - b.cx, b.ay - b.cy);
+  if (d > b.r) {
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('class', 'balloon-line');
+    const l = document.createElementNS(svgNs, 'line');
+    const k = b.r / d;
+    for (const [a, v] of [['x1', b.cx + (b.ax - b.cx) * k], ['y1', b.cy + (b.ay - b.cy) * k], ['x2', b.ax], ['y2', b.ay]]) l.setAttribute(a, v);
+    svg.append(l);
+    box.append(svg);
+  }
+  dragBalloon(el, b, 'cx', 'cy');
+  if (b.n === state.curBalloon) { // the end of the line can be moved too
+    const end = document.createElement('div');
+    end.className = 'balloon-anchor';
+    end.title = 'Drag to move the end of the line';
+    end.style.left = `${b.ax}px`;
+    end.style.top = `${b.ay}px`;
+    dragBalloon(end, b, 'ax', 'ay');
+    box.append(end);
+  }
+}
+function dragBalloon(el, b, kx, ky) {
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || placing) return;
+    e.stopPropagation();
+    const [x0, y0] = pdfPoint(e);
+    const from = [b[kx], b[ky]];
+    const mark = markOf(b.n);
+    let moved = false;
+    const move = (ev) => {
+      const [x, y] = pdfPoint(ev);
+      if (!moved && Math.hypot(x - x0, y - y0) * state.pdfZoom < 4) return;
+      moved = true;
+      mark[kx] = b[kx] = from[0] + x - x0;
+      mark[ky] = b[ky] = from[1] + y - y0;
+      renderPdfOverlays();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (!moved) return;
+      dragged = true;
+      setTimeout(() => { dragged = false; }, 0);
+      sendMarks(state.pdf.marks);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+}
+async function sendMarks(marks) {
+  try {
+    state.pdf = await apiJson('/api/pdf/marks', { method: 'POST', body: JSON.stringify(marks) });
+    renderPdfOverlays();
+  } catch (e) { toast(e.message, 'err'); }
+}
+function setPlacing(on) {
+  if (on && !state.pdf) { toast('Open a drawing first', 'err'); return; }
+  placing = on;
+  $('btn-balloon').classList.toggle('btn-primary', on);
+  $('balloon-hint').classList.toggle('hidden', !on);
+  pdfVp.classList.toggle('placing', on);
+}
+const characteristics = () => measureUi.saveData?.()?.characteristics || [];
+const printedNumbers = () => state.pdf.pages.flatMap((p) => p.balloons.map((b) => b.n));
+function nextNumber() { // first a characteristic that has a number but no balloon yet, then one after the highest
+  const there = new Set(printedNumbers());
+  const waiting = [...characteristics().map((c) => c.balloon), ...Object.keys(state.links).map(Number)].filter((n) => n > 0 && !there.has(n));
+  return waiting.length ? Math.min(...waiting) : Math.max(0, ...there) + 1;
+}
+$('btn-balloon').addEventListener('click', () => setPlacing(!placing));
+let placeStart = null;
+pdfVp.addEventListener('pointerdown', (e) => { placeStart = placing && e.button === 0 && !e.target.closest('.balloon-bar') ? [e.clientX, e.clientY] : null; }, true);
+pdfVp.addEventListener('click', async (e) => {
+  if (!placing || !placeStart) return;
+  e.stopPropagation();
+  placeStart = null;
+  const [x, y] = pdfPoint(e);
+  const page = state.pdf.pages[state.pdfPage];
+  if (x < 0 || y < 0 || x > page.width || y > page.height) return;
+  try {
+    await measureUi.settled?.();
+    const n = nextNumber();
+    state.pdf = await apiJson('/api/pdf/balloon', { method: 'POST', body: JSON.stringify({ page: state.pdfPage, x, y, n }) });
+    await selectBalloon(n, false);
+  } catch (err) { toast(err.message, 'err'); }
+}, true);
+
+let sizeTypes = null;
+function showBalloonBar() {
+  const n = state.curBalloon;
+  const seen = state.pdf?.pages[state.pdfPage]?.balloons.find((b) => b.n === n);
+  $('balloon-bar').classList.toggle('hidden', !seen);
+  if (!seen) return;
+  sizeTypes ||= [['', 'Choose...'], ['diameter', 'Ø Diameter'], ['radius', 'R Radius'], ['linear', '↔ Distance'], ['angle', '∡ Angle']];
+  const sel = $('sel-balloon-type');
+  if (!sel.options.length) sel.replaceChildren(...sizeTypes.map(([v, t]) => new Option(t, v)), ...state.gdtKinds.map((k) => new Option(`${k.symbol} ${k.label}`, k.id)));
+  const mark = markOf(n);
+  const has = Boolean(state.links[n]) || characteristics().some((c) => c.balloon === n);
+  $('inp-balloon-n').value = n;
+  $('inp-balloon-n').disabled = !mark;
+  document.querySelectorAll('.balloon-own').forEach((el) => el.classList.toggle('hidden', !mark || has));
+  $('btn-balloon-delete').textContent = mark ? 'Delete balloon' : 'Not a balloon';
+  if (mark) {
+    $('inp-balloon-text').value = mark.row?.text_on_drawing || '';
+    sel.value = mark.kind || kindIn(mark.row) || mark.row?.dim_type || '';
+  }
+  $('balloon-note').textContent = !mark ? 'Printed on the drawing' : has ? 'Its values are in the Characteristics tab.' : mark.row?.text_on_drawing ? mark.row.gdt && !mark.kind && !/[a-z]{5}/i.test(mark.row.text_on_drawing) ? 'The symbol could not be read. Choose the type.' : 'Read from the drawing. Check it.' : 'No text could be read here. Type it, or fill in the characteristic.';
+}
+async function editMark(change) {
+  const n = state.curBalloon;
+  const mark = markOf(n);
+  if (!mark) return;
+  change(mark);
+  await sendMarks(state.pdf.marks);
+  await selectBalloon(n, false, false);
+}
+const kindIn = (row) => state.gdtKinds.find((k) => (row?.text_on_drawing || '').toLowerCase().includes(k.id.replace(/_/g, ' ')))?.id || '';
+const kindWords = () => new RegExp(`\\b(${state.gdtKinds.map((k) => k.id.replace(/_/g, ' ')).join('|')})\\b`, 'ig');
+$('inp-balloon-text').addEventListener('change', (e) => editMark((m) => {
+  m.row = parseDimension(e.target.value);
+  m.kind = kindIn(m.row);
+}));
+$('sel-balloon-type').addEventListener('change', (e) => editMark((m) => {
+  const v = e.target.value;
+  const text = (m.row?.text_on_drawing || '').replace(kindWords(), '').trim();
+  const gdt = state.gdtKinds.some((k) => k.id === v);
+  m.kind = gdt ? v : '';
+  m.row = parseDimension(gdt ? `${v.replace(/_/g, ' ')} ${text}` : text);
+  if (!gdt && v) { m.row.dim_type = v; delete m.row.gdt; }
+}));
+// Changes a balloon's number everywhere: drawing, link, callout and characteristic. to = null takes it away.
+async function changeBalloon(from, to) {
+  const copy = JSON.parse(await workCopy());
+  const c = copy.measure?.characteristics.find((x) => x.balloon === from);
+  const taken = to && (printedNumbers().includes(to) || copy.links[to] || copy.measure?.characteristics.some((x) => x.balloon === to));
+  if (taken) throw new Error(`Balloon ${to} is already used`);
+  if (c) c.balloon = to;
+  if (copy.links[from]) { if (to) copy.links[to] = { ...copy.links[from], balloon: to }; delete copy.links[from]; }
+  const spot = copy.pmi.items?.[`b${from}`];
+  if (spot) { copy.pmi.items[to ? `b${to}` : `c${c?.id}`] = spot; delete copy.pmi.items[`b${from}`]; }
+  const mark = copy.marks.mine.find((b) => b.n === from);
+  if (to) mark.n = to;
+  else if (mark) copy.marks.mine = copy.marks.mine.filter((b) => b !== mark);
+  else copy.marks.removed.push(`${state.pdfPage}:${from}`);
+  state.curBalloon = to;
+  await useCopy(copy);
+  return c;
+}
+$('inp-balloon-n').addEventListener('change', async (e) => {
+  const from = state.curBalloon;
+  const to = Number(e.target.value);
+  if (to === from) return;
+  try {
+    if (!Number.isInteger(to) || to < 1 || to > 9999) throw new Error('Type a whole number from 1 to 9999');
+    await changeBalloon(from, to);
+    await selectBalloon(to, false, false);
+  } catch (err) { toast(err.message, 'err'); state.curBalloon = from; showBalloonBar(); }
+});
+$('btn-balloon-delete').addEventListener('click', async () => {
+  const n = state.curBalloon;
+  try {
+    const c = await changeBalloon(n, null);
+    toast(`Balloon ${n} deleted.${c ? ' Its characteristic is kept without a number.' : ''} Undo brings it back.`, 'info');
+  } catch (err) { toast(err.message, 'err'); }
+});
+$('btn-balloon-close').addEventListener('click', () => { state.curBalloon = null; renderPdfOverlays(); });
+$('balloon-bar').addEventListener('submit', (e) => { e.preventDefault(); document.activeElement?.blur(); });
+$('btn-ballooned').addEventListener('click', async () => {
+  try {
+    const { count } = await apiJson('/api/pdf/ballooned', { method: 'POST' });
+    toast(`Downloaded the drawing with ${count} balloon${count === 1 ? '' : 's'}`, 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && placing) setPlacing(false); });
 
 // ------------------------------------------------------------------ Balloon / Inspector
 function switchTab(name) {
@@ -1192,6 +1386,8 @@ function clearModelView() {
 
 function clearPdfView() {
   state.pdf = null;
+  setPlacing(false);
+  $('balloon-bar').classList.add('hidden');
   state.pdfPage = 0;
   pdfUserMoved = false;
   pdfImg.removeAttribute('src');
@@ -1413,6 +1609,7 @@ async function loadPdf(path, csvPath = null, page = 0) {
       applyProject(await apiJson('/api/project'));
     }
     await showPdfPage(page);
+    if (undoLog.uid === state.model?.uid) undoLog.now = await workCopy(); else await startUndo(); // steps before this drawing stay
     setStatus(`${pdf.pdf_name} (${pdf.total_balloons} balloons, ${pdf.circled_balloons} circled)`);
     toast(`Loaded PDF: ${pdf.page_count} page(s), ${pdf.total_balloons} balloons`, 'ok');
   } catch (e) {
@@ -1535,15 +1732,23 @@ async function keepMeasure() {
 const undoLog = { uid: null, past: [], now: null, future: [], timer: 0, busy: false };
 async function workCopy() {
   await measureUi.settled?.();
-  const { links, datums, pmi } = await apiJson('/api/project');
-  const measure = measureUi.saveData?.();
-  if (!measure) return null; // the model is still opening
+  const { links, datums, pmi, marks, drawing } = await apiJson('/api/project');
+  const measure = measureUi.saveData?.() || null;
+  if (!measure && state.model) return null; // the model is still opening
   for (const L of Object.values(links)) delete L.summary;
-  return JSON.stringify({ links, datums, pmi, measure });
+  return JSON.stringify({ links, datums, pmi, marks, drawing, measure });
 }
 function showUndo() {
   $('btn-undo').disabled = !undoLog.past.length;
   $('btn-redo').disabled = !undoLog.future.length;
+}
+async function useCopy({ measure, ...rest }) {
+  const proj = await apiJson('/api/project/restore', { method: 'POST', body: JSON.stringify(rest) });
+  if (proj.pdf) state.pdf = proj.pdf;
+  if (state.model) measureUi.loadData(measure);
+  applyProject(proj);
+  await measureUi.refresh();
+  showUnballooned();
 }
 async function startUndo() { // after a model is opened
   Object.assign(undoLog, { uid: state.model?.uid, past: [], now: null, future: [] });
@@ -1556,7 +1761,7 @@ async function startUndo() { // after a model is opened
 async function noteEdit() {
   clearTimeout(undoLog.timer);
   undoLog.timer = 0;
-  if (undoLog.busy || !state.model || undoLog.uid !== state.model.uid) return;
+  if (undoLog.busy || undoLog.uid !== state.model?.uid) return;
   const copy = await workCopy();
   if (undoLog.busy || !copy || copy === undoLog.now || undoLog.uid !== state.model?.uid) return;
   if (undoLog.now) undoLog.past.push(undoLog.now);
@@ -1576,12 +1781,7 @@ async function stepUndo(from, to) {
   try {
     const copy = undoLog[from].pop();
     undoLog[to].push(undoLog.now);
-    const { measure, ...rest } = JSON.parse(copy);
-    const proj = await apiJson('/api/project/restore', { method: 'POST', body: JSON.stringify(rest) });
-    measureUi.loadData(measure);
-    applyProject(proj);
-    await measureUi.refresh();
-    showUnballooned();
+    await useCopy(JSON.parse(copy));
     clearTimeout(undoLog.timer);
     undoLog.timer = 0;
     undoLog.now = (await workCopy()) || copy;
@@ -1740,8 +1940,9 @@ async function boot() {
   }
   const proj = await apiJson('/api/project');
   applyProject(proj);
-  await loadPdf(samplePaths.pdf);
-  await loadStep(new URLSearchParams(location.search).has('example') ? samplePaths.example : samplePaths.step); // the sample opens empty
+  const done = new URLSearchParams(location.search).has('example');
+  await loadPdf(done ? samplePaths.pdf : samplePaths.plain);
+  await loadStep(done ? samplePaths.example : samplePaths.step); // the sample opens empty, with a drawing without balloons
 }
 
 boot().catch((e) => toast(`Init error: ${e.message}`, 'err'));

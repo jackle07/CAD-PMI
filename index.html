@@ -42,7 +42,7 @@
 
       <div class="toolbar-group toolbar-right">
         <button id="btn-validate" class="btn">Validate <span id="val-badge" class="badge hidden">0</span></button>
-        <button id="btn-export-csv" class="btn">CSV</button>
+        <button id="btn-export-csv" class="btn" title="Download all balloons with their values">Balloon table</button>
         <button id="btn-export-ap242" class="btn btn-accent">Export AP242</button>
       </div>
     </header>
@@ -60,12 +60,23 @@
             <span id="pdf-page-label" class="muted-xs">—</span>
             <button id="btn-pdf-next" class="btn btn-xs" title="Next page">▶</button>
             <button id="btn-pdf-fit" class="btn btn-xs" title="Fit drawing">Fit</button>
+            <button id="btn-balloon" class="btn btn-xs" title="Click a dimension on the drawing to put a balloon next to it">+ Balloon</button>
+            <button id="btn-ballooned" class="btn btn-xs" title="Download the drawing with your balloons">Ballooned PDF</button>
             <label class="chk-inline" title="Show only numbers detected inside vector circles">
               <input id="chk-circled-only" type="checkbox" /> Circled
             </label>
           </div>
         </div>
         <div id="pdf-viewport" class="pdf-viewport">
+          <div id="balloon-hint" class="balloon-hint hidden">Click a dimension or tolerance. Press Esc when you are done.</div>
+          <form id="balloon-bar" class="balloon-bar hidden">
+            <label>Balloon <input id="inp-balloon-n" class="input input-xs" type="number" min="1" max="9999" step="1" /></label>
+            <label class="balloon-own">Type <select id="sel-balloon-type" class="select"></select></label>
+            <label class="balloon-own balloon-text">Text on the drawing <input id="inp-balloon-text" class="input" placeholder="Ø9 +0.2/0" autocomplete="off" /></label>
+            <button id="btn-balloon-delete" class="btn btn-xs btn-danger" type="button">Delete balloon</button>
+            <button id="btn-balloon-close" class="btn btn-xs" type="button" aria-label="Close">✕</button>
+            <span id="balloon-note" class="muted-xs"></span>
+          </form>
           <div id="pdf-empty" class="empty-state">
             <div class="empty-icon">📄</div>
             <div>No PDF drawing loaded</div>
