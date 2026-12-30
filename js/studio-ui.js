@@ -11,6 +11,7 @@ import { joinTolerance, parseToleranceStrict, splitTolerance, toFloat } from './
 import { FORMULA_WORDS } from './formula.js';
 import { createSystems } from './system-ui.js';
 import { sectionChain, spreadOn } from './section.js';
+import { createShowBar } from './show-bar.js';
 import { RECIPES } from './recipes.js';
 import { createStrategy, pathTitle } from './strategy-ui.js';
 import { PATHS, isClosed, pathCount, pathKinds, pathLine, pathPoints } from './strategy.js';
@@ -47,7 +48,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   let making = null;                 // the Construct page of the New feature box: { was: features that were selected }
   let cur = null; let slot = 1;      // the open characteristic, and which of its features a click fills
   let balloon = null; let prefill = null; // a clicked balloon that has no characteristic yet
-  let plan = null; let busy = false; let showMoves = false; let query = '';
+  let plan = null; let busy = false; let query = '';
   let found = null; let finding = false; let limit = LONG; // result of the automatic search
   const shapes = new Map(); let meshOf = null; let meshData = null;
 
@@ -249,7 +250,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const featureOfFace = (fid) => project.features.find((f) => !f.op && !f.at && f.faces.includes(fid));
 
   // ---------------------------------------------------------------- drawing in 3D
-  const layer = new THREE.Group(); const ghost = new THREE.Group(); const moves = new THREE.Group(); scene.add(layer, ghost, moves);
+  const layer = new THREE.Group(); const ghost = new THREE.Group(); const moves = new THREE.Group(); scene.add(layer, ghost, moves); const bar = createShowBar(renderer.domElement.parentElement, () => render()); const { show } = bar;
+  const seen = (f) => (f.op ? show.built : !f.at || show.paths); // placed circles, lines and points belong to the measuring paths
   const DOT = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.strokeStyle = '#0b0f14'; x.lineWidth = 8; x.beginPath(); x.arc(32, 32, 26, 0, 7); x.fill(); x.stroke(); return new THREE.CanvasTexture(c); })(); // round points
   const clear = (g) => { for (const c of [...g.children]) { g.remove(c); c.traverse((x) => { x.geometry?.dispose?.(); if (x.material?.map !== DOT) x.material?.map?.dispose(); x.material?.dispose(); }); } };
   function draw(into, list, color, { line = true, dots = true, closed = false, size = 8 } = {}) {
@@ -298,7 +300,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   }
   const chosen = () => { const c = activeTab() === 'chars' && current(); if (activeTab() === 'program') return strategy.id() ? [strategy.id()] : []; const some = c ? [c] : activeTab() === 'chars' ? project.characteristics.filter((x) => csel.includes(x.id)) : []; return some.length ? [...new Set(some.flatMap((x) => [...x.features, ...x.features2]))] : activeTab() === 'features' ? sel : []; };
   function redraw() {
-    showCard(); clear(layer); clear(moves); strategy.off(); if (project && modelId()) systems.redraw();
+    showCard(); clear(layer); clear(moves); strategy.off(); if (project && modelId()) systems.redraw(show.system); bar.update({ ...(activeTab() === 'program' && project && modelId() ? { callouts: 'not shown while the Program tab is open' } : {}), ...(project?.system ? {} : { system: 'the CAD system is in use, see the corner' }), ...(plan ? {} : { travel: 'build the measuring program first' }) });
     const quiet = activeTab() === 'program' && Boolean(project && modelId()); if (quiet !== wasQuiet) { wasQuiet = quiet; onQuiet?.(quiet); }
     if (!activeTab() || !project || !modelId()) { if (lit) highlight([]); return; }
     if (found && activeTab() === 'features') { highlight(shownFound().filter((x) => x.on).flatMap((x) => x.faces)); return; }
@@ -306,15 +308,15 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const on = new Set(chosen());
     highlight([...new Set([...picks, ...[...on].map((id) => featureById(project, id)).filter((f) => f && !f.op && (!f.at || activeTab() === 'program')).flatMap((f) => f.faces)])]);
     if (activeTab() === 'program' && strategy.id()) { strategy.redraw(); strategy.check(); return; }
-    if (activeTab() === 'program' && plan && showMoves) {
+    if (plan && show.travel) {
       const g = new THREE.BufferGeometry().setFromPoints(plan.path.map((q) => new THREE.Vector3(...q))); const s = modelSize() / 60;
       const l = new THREE.Line(g, new THREE.LineDashedMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.5, dashSize: s, gapSize: s })); l.computeLineDistances(); l.frustumCulled = false; moves.add(l);
     }
-    for (const f of project.features) {
+    let named = 0; for (const f of project.features) {
       const g = geo(f.id); if (!g || (f.hidden && !on.has(f.id))) continue; const hot = on.has(f.id);
-      if (f.op || f.at || (hot && ['cylinder', 'cone', 'slot'].includes(g.kind))) draw(layer, outline(g), hot ? COLOR.sel : f.op ? COLOR.built : COLOR.path, { dots: g.kind === 'point', size: hot ? 11 : 8 });
-      if (hot || !f.at) for (const p of pathsOf(f.id)) drawPath(layer, p, f, hot ? COLOR.sel : COLOR.path);
-      if (hot && on.size <= 12 && !Object.values(project.datums).some((d) => d.featureId === f.id)) label(f.name, g.kind === 'circle' ? add(g.p, perp(g.d), g.r) : g.p, '#facc15');
+      if (((f.op || f.at) && (hot || seen(f))) || (hot && ['cylinder', 'cone', 'slot'].includes(g.kind))) draw(layer, outline(g), hot ? COLOR.sel : f.op ? COLOR.built : COLOR.path, { dots: g.kind === 'point', size: hot ? 11 : 8 });
+      if (show.paths && (hot || !f.at)) for (const p of pathsOf(f.id)) drawPath(layer, p, f, hot ? COLOR.sel : COLOR.path);
+      if ((show.names || (hot && on.size <= 12)) && named++ < 300 && !Object.values(project.datums).some((d) => d.featureId === f.id)) label(f.name, g.kind === 'circle' ? add(g.p, perp(g.d), g.r) : g.p, hot ? '#facc15' : '#cbd5e1');
     }
   }
 
@@ -331,7 +333,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const r = renderer.domElement.getBoundingClientRect(); const at = [e.clientX - r.left, e.clientY - r.top]; let best = null;
     const flat = (p) => { const v = new THREE.Vector3(...p).project(camera); return [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height]; };
     for (const f of project.features) {
-      const g = !f.hidden && (f.op || f.at) && geo(f.id); if (!g) continue; const q = outline(g).map(flat);
+      const g = !f.hidden && (f.op || f.at) && (seen(f) || chosen().includes(f.id)) && geo(f.id); if (!g) continue; const q = outline(g).map(flat);
       for (let i = 0; i < q.length; i++) {
         const a = q[i]; const b = q[i + 1] || a; const d = [b[0] - a[0], b[1] - a[1]]; const k = d[0] ** 2 + d[1] ** 2;
         const t = k ? Math.max(0, Math.min(1, ((at[0] - a[0]) * d[0] + (at[1] - a[1]) * d[1]) / k)) : 0;
@@ -564,7 +566,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       <button class="btn btn-primary mp-build" data-act="build" ${busy ? 'disabled' : ''}>${busy ? 'Building...' : 'Build measuring program'}</button><div id="mp-status" class="muted-xs"></div>
       ${!plan ? '' : `<div class="mp-result"><div><b>${plan.stats.features}</b> measured and <b>${plan.stats.constructed}</b> constructed features, <b>${plan.stats.points}</b> points, <b>${plan.stats.chars}</b> characteristics, ${(plan.stats.length / 1000).toFixed(1)} m of travel</div>
         <div class="mp-warn">Not proven on a machine. Only the part was checked for collisions, not fixtures, the probe head or the table. Simulate it in your CMM software and run it slowly first.</div>
-        <label class="chk-inline"><input id="mp-moves" type="checkbox" ${showMoves ? 'checked' : ''} /> Show the travel between features in 3D</label>
+        <label class="chk-inline"><input id="mp-moves" type="checkbox" ${show.travel ? 'checked' : ''} /> Show the travel between features in 3D</label>
         ${plan.notes.length ? `<details ${errs ? 'open' : ''}><summary>${plan.notes.length} thing(s) to check</summary><div class="list-stack">${plan.notes.map((n) => `<div class="list-card issue-${n.level}"><div class="list-card-sub">${n.who ? `<b>${esc(n.who)}</b>: ` : ''}${esc(n.message)}</div></div>`).join('')}</div></details>` : ''}
         <details><summary>Names in the CMM program</summary>${plan.chars.map((c) => `<div class="muted-xs"><b>${esc(names.chars.get(c))}</b>: ${esc(c.features.map((f) => names.features.get(f)).join(', '))}${c.refs?.length ? ` | ${c.refs.join(' ')}` : ''}</div>`).join('')}</details>
         <div class="action-stack"><button data-act="dmis" class="btn btn-accent">Download CMM program (DMIS)</button><button data-act="csv" class="btn">Download names and limits (CSV)</button></div></div>`}${remember ? `<hr class="sep" /><div class="label">Project file</div><div class="muted-xs">Features, paths and characteristics are saved in this browser. Save a file to keep or share them.</div>
@@ -804,7 +806,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (d.limit) { found[d.limit] = el.value === '' || !Number.isFinite(n) ? '' : n; render(); return; }
     if (d.pattern) { found.patterns[d.pattern].on = el.checked; if (el.checked) found.patterns[d.pattern].items.forEach((x) => { x.on = true; }); render(); return; }
     if (d.insert) { if (el.value) { c.expr = `${c.expr || ''}${/[\w)]\s*$/.test(c.expr || '') ? ' + ' : ''}${el.value}`; useCad(c); changed(); } return; }
-    if (el.id === 'mp-moves') { showMoves = el.checked; redraw(); return; }
+    if (el.id === 'mp-moves') { bar.set('travel', el.checked); return; }
     if (el.id === 'mp-newkind') { if (el.value) createChar(el.value, balloon ? { balloon } : {}); balloon = null; return; }
     if (d.opt) { project.options[d.opt] = ['up', 'order'].includes(d.opt) ? el.value : n; changed(); return; }
     if (d.fname) { const f = featureById(project, d.fname); const v = el.value.trim(); if (v && !project.features.some((x) => x !== f && x.name === v)) { inFormulas(`${f.name}.`, `${v}.`); f.name = v; } else toast(v ? 'Another feature has that name' : 'A feature needs a name', 'err'); changed(); return; }
