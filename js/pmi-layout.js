@@ -96,10 +96,14 @@ export function describe(key, link, faces) {
 }
 
 // geom: { verts(id) -> [[x,y,z]...], tris(id) -> [[p,q,r]...], normal(id) -> unit vector or null, min, max }
-function autoView(d, link, faces, geom) {
+function autoView(d, link, faces, geom, alone) {
   const id = link.faces[0];
   const f = faces[id];
   const pick = (list, score) => list.map((v) => [score(v), v]).sort((a, b) => a[0] - b[0])[0][1];
+  if (alone && isRound(f)) { // a datum symbol stands on the surface, so it is shown from the side
+    return ['front', 'right', 'top'].map((k) => STANDARD_VIEWS.find((v) => v.id === k))
+      .reduce((a, b) => (Math.abs(dot(b.n, [f.ax, f.ay, f.az])) < Math.abs(dot(a.n, [f.ax, f.ay, f.az])) - 0.2 ? b : a));
+  }
   if (d.kind !== 'distance' && isRound(f)) {
     const a = [f.ax, f.ay, f.az];
     const best = Math.max(...STANDARD_VIEWS.map((v) => Math.abs(dot(v.n, a))));
@@ -144,6 +148,127 @@ function anchorOn(id, frame, geom, du, dv) {
   return onFace(mid, geom.tris(id), geom.diag * 1e-4) ? mid : hi;
 }
 
+// Points spread over a face: { p, n (out of the material), clear (distance to the nearest edge or hole) }.
+function surfacePoints(id, geom) {
+  geom.points ||= new Map();
+  if (geom.points.has(id)) return geom.points.get(id);
+  const tris = geom.tris(id);
+  const eps = geom.diag * 1e-6;
+  const name = (p) => p.map((x) => Math.round(x / eps)).join();
+  const edges = new Map();
+  for (const t of tris) for (let i = 0; i < 3; i++) {
+    const [a, b] = [t[i], t[(i + 1) % 3]];
+    const k = [name(a), name(b)].sort().join('|');
+    edges.set(k, edges.has(k) ? null : [a, b]); // an edge used by one triangle only is the face's outline
+  }
+  let rim = [...edges.values()].filter(Boolean);
+  if (rim.length > 600) rim = rim.filter((_, i) => i % Math.ceil(rim.length / 600) === 0);
+  const area = (t) => Math.hypot(...cross(t[1].map((x, i) => x - t[0][i]), t[2].map((x, i) => x - t[0][i]))) / 2;
+  const big = tris.map((t) => [area(t), t]).sort((a, b) => b[0] - a[0]).slice(0, 160);
+  const total = big.reduce((s, [a]) => s + a, 0) || 1;
+  const pts = [];
+  for (const [a, t] of big) {
+    const m = Math.max(1, Math.min(9, Math.round(Math.sqrt((a / total) * 400))));
+    const n = unit(cross(t[1].map((x, i) => x - t[0][i]), t[2].map((x, i) => x - t[0][i])));
+    for (let i = 0; i < m; i++) for (let j = 0; j < m - i; j++) {
+      const [r, s] = [(i + 1 / 3) / m, (j + 1 / 3) / m];
+      pts.push({ p: t[0].map((x, k) => x + (t[1][k] - x) * r + (t[2][k] - x) * s), n });
+    }
+  }
+  for (const q of pts) {
+    q.clear = Infinity;
+    for (const [a, b] of rim) {
+      const d = b.map((x, i) => x - a[i]);
+      const w = q.p.map((x, i) => x - a[i]);
+      const t = Math.max(0, Math.min(1, dot(w, d) / (dot(d, d) || 1)));
+      q.clear = Math.min(q.clear, Math.hypot(w[0] - t * d[0], w[1] - t * d[1], w[2] - t * d[2]));
+    }
+  }
+  geom.points.set(id, pts);
+  return pts;
+}
+
+// A clear place on the face for a symbol of height h, seen in the flat plane of `frame`.
+// side: preferred direction in that plane. only: keep to places whose normal lies in the plane.
+function placeOn(id, frame, geom, h, side, only = true) {
+  const across = [side[0] * frame.u[0] + side[1] * frame.v[0], side[0] * frame.u[1] + side[1] * frame.v[1], side[0] * frame.u[2] + side[1] * frame.v[2]];
+  let best = null;
+  for (const q of surfacePoints(id, geom)) {
+    const off = Math.abs(dot(q.n, frame.n));
+    if (only && off > 0.35) continue;
+    const s = Math.min(q.clear, 2.5 * h) / h - off * 3 + (0.8 * dot(q.p, across)) / geom.diag + (0.4 * dot(q.p, frame.n)) / geom.diag + 0.6 * dot(q.n, across);
+    if (!best || s > best.s) best = { ...q, s };
+  }
+  return best;
+}
+const nearestOn = (id, geom, p) => surfacePoints(id, geom).reduce((m, q) => { const d = Math.hypot(...q.p.map((x, i) => x - p[i])); return !m || d < m.d ? { ...q, p, d } : m; }, null);
+
+// The same plane as the view, turned just enough to hold direction n, so a triangle can stand on its surface.
+function frameWith(frame, n) {
+  const k = dot(frame.n, n);
+  if (Math.abs(k) < 1e-6) return frame;
+  const m = unit(frame.n.map((x, i) => x - k * n[i]));
+  const v = unit(frame.v.map((x, i) => x - dot(frame.v, m) * m[i]));
+  return { n: m, v, u: cross(v, m) };
+}
+
+// A datum symbol of its own: the triangle stands with its base on the surface, away from edges and holes.
+function placeDatum(e, geom, faces, h) {
+  const id = e.link.faces[0];
+  const f = faces[id];
+  const side = [1, 0.3];
+  const own = e.set.leaders?.[0];
+  const q = (own && nearestOn(id, geom, own)) || placeOn(id, e.frame, geom, h, side) || placeOn(id, e.frame, geom, h, side, false);
+  if (!q) return false;
+  let { n } = q;
+  let bore = null;
+  const reach = (d) => [0, 1, 2].reduce((s, i) => s + Math.max((geom.min[i] - q.p[i]) * d[i], (geom.max[i] - q.p[i]) * d[i]), 0); // to the end of the part
+  if (f.type === 'cylinder') {
+    const a = [f.ax, f.ay, f.az];
+    const w = q.p.map((x, i) => x - f.x * (i === 0) - f.y * (i === 1) - f.z * (i === 2));
+    const along = dot(w, a);
+    const radial = w.map((x, i) => x - along * a[i]);
+    const r = Math.hypot(...radial);
+    const inward = dot(n, radial) < 0;
+    n = unit(radial).map((x) => (inward ? -x : x));
+    if (inward) { // from a hole the line leaves along the axis, through the mouth nearest the outside
+      const ends = [a, a.map((x) => -x)].map((d) => [reach(d), d]).sort((x, y) => x[0] - y[0]);
+      bore = { r, out: ends[0][0], dir: ends[0][1] };
+    }
+  } else if (f.type === 'plane' && dot(n, [f.ax, f.ay, f.az]) !== 0) {
+    const s = Math.sign(dot(n, [f.ax, f.ay, f.az]));
+    n = [f.ax * s, f.ay * s, f.az * s];
+  }
+  e.frame = frameWith(e.frame, n);
+  if (Math.hypot(...to2d(e.frame, n)) < 0.99) return false;
+  const k = bore ? Math.min(h, bore.r * 0.9) : h;
+  const flat = (p, d, l) => p.map((x, i) => x + d[i] * l);
+  const at2 = (p) => to2d(e.frame, p);
+  const N = to2d(e.frame, n);
+  const base = at2(q.p);
+  const apex = at2(flat(q.p, n, 0.85 * k));
+  const free = reach(n) + 1.2 * h; // beside the part when that is not too far
+  let last = flat(q.p, n, bore ? Math.min(1.5 * k, bore.r) : free < geom.diag * (f.type === 'cylinder' ? 0.6 : 0.3) ? Math.max(1.7 * h, free) : 1.7 * h);
+  e.path = [apex, at2(last)];
+  let way = N;
+  if (bore) { last = flat(last, bore.dir, bore.out + 1.5 * h); e.path.push(at2(last)); way = to2d(e.frame, bore.dir); }
+  e.tri = [apex, [base[0] - N[1] * 0.55 * k, base[1] + N[0] * 0.55 * k], [base[0] + N[1] * 0.55 * k, base[1] - N[0] * 0.55 * k]];
+  e.depth = dot(q.p, e.frame.n);
+  e.pts = [q.p];
+  e.way = way;
+  const end = at2(last);
+  const room = Math.abs(way[0]) * e.row.w / 2 + Math.abs(way[1]) * e.row.h / 2 + 0.9 * h;
+  e.at = e.set.text || [end[0] + way[0] * room, end[1] + way[1] * room];
+  return true;
+}
+function datumLines(e) {
+  const [x, y] = e.at;
+  const [w, t] = [e.row.w / 2, e.row.h / 2];
+  const end = e.path[e.path.length - 1];
+  const touch = [[x - w, y], [x + w, y], [x, y - t], [x, y + t]].reduce((a, b) => (Math.hypot(b[0] - end[0], b[1] - end[1]) < Math.hypot(a[0] - end[0], a[1] - end[1]) ? b : a));
+  return { lines: [...moved(e.row.lines, ...e.at), [...e.path, touch]], tris: [e.tri] };
+}
+
 // ------------------------------------------------------------------ building each callout
 function arrow(tip, from, h) {
   const d = [tip[0] - from[0], tip[1] - from[1]];
@@ -153,7 +278,7 @@ function arrow(tip, from, h) {
   return { tri: [tip, [b[0] - y * h * 0.2, b[1] + x * h * 0.2], [b[0] + y * h * 0.2, b[1] - x * h * 0.2]], base: b };
 }
 
-function withLeaders(row, at, tips, h, datum, below = []) {
+function withLeaders(row, at, tips, h, datum, below = [], ways = []) {
   const lines = moved(row.lines, ...at);
   const tris = [];
   for (const m of below) { // stacked under this callout, sharing its leader
@@ -166,9 +291,19 @@ function withLeaders(row, at, tips, h, datum, below = []) {
       m.g.lines.push([[c[0], y1 - 0.85 * h], [c[0], y2]]);
     }
   }
-  for (const tip of tips) {
+  for (const [i, tip] of tips.entries()) {
     const side = tip[0] >= at[0] ? 1 : -1;
     const start = [at[0] + side * (row.w / 2 + (datum ? 0 : 0.3 * h)), at[1]];
+    const N = ways[i];
+    if (N) { // the last piece stands on the surface, so it is clear which face is meant
+      const foot = [tip[0] + N[0] * 2.4 * h, tip[1] + N[1] * 2.4 * h];
+      const s = foot[0] >= at[0] ? 1 : -1;
+      const from = [at[0] + s * (row.w / 2 + 0.3 * h), at[1]];
+      const a = arrow(tip, foot, h);
+      lines.push(Math.abs(foot[0] - at[0]) < row.w / 2 + 0.6 * h ? [[foot[0], at[1] + Math.sign(foot[1] - at[1] || 1) * row.h / 2], a.base] : [from, [from[0] + s * 0.9 * h, from[1]], foot, a.base]);
+      tris.push(a.tri);
+      continue;
+    }
     const inside = Math.abs(tip[0] - at[0]) < row.w / 2 + 1.2 * h;
     const knee = inside ? [at[0], at[1] + Math.sign(tip[1] - at[1] || 1) * row.h / 2] : [start[0] + side * 0.9 * h, start[1]];
     const a = arrow(tip, knee, h);
@@ -229,11 +364,14 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
     ...Object.keys(links).map(Number).sort((a, b) => a - b).map((n) => [`b${n}`, links[n]]),
     ...Object.entries(extra).map(([id, L]) => [`c${id}`, L]),
   ].filter(([, L]) => (L.faces || []).some((f) => faces[f]));
+  const place = (L) => [...L.faces].sort((a, b) => a - b).join();
+  const uses = new Map();
+  for (const [, L] of entries) uses.set(place(L), (uses.get(place(L)) || 0) + 1);
   const list = entries.map(([key, L]) => {
     const link = { ...L, faces: L.faces.filter((f) => faces[f]), faces2: (L.faces2 || []).filter((f) => faces[f]) };
     const d = describe(key, link, faces);
     const set = (pmi.items || {})[key] || {};
-    const view = views.find((v) => v.id === set.view) || autoView(d, link, faces, geom);
+    const view = views.find((v) => v.id === set.view) || autoView(d, link, faces, geom, d.kind === 'datum' && uses.get(place(L)) === 1);
     return { key, link, d, set, view, frame: frameOf(view), row: cells(d.parts, h, d.framed) };
   });
   const out = [];
@@ -281,15 +419,31 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
           : [u0 - row.w / 2 - h * 2.5 - left++ * (row.w + h), (p[1] + q[1]) / 2]);
         continue;
       }
+      if (e.d.kind === 'datum' && !(e.below || []).length && placeDatum(e, geom, faces, h)) {
+        for (let i = 0; i < 12 && !set.text; i++) { // two datums on one spot: the later one stands further out
+          const hit = group.find((o) => o !== e && o.path && !o.set.hidden && Math.abs(o.at[0] - e.at[0]) < 2.4 * h && Math.abs(o.at[1] - e.at[1]) < 2.4 * h && group.indexOf(o) < group.indexOf(e));
+          if (!hit) break;
+          e.at = [e.at[0] + e.way[0] * 2.6 * h, e.at[1] + e.way[1] * 2.6 * h];
+        }
+        continue;
+      }
       const targets = e.d.kind === 'distance' ? [link.faces[0], ...link.faces2.slice(0, 1)] : [link.faces[0]];
       if (set.leaders && set.leaders.length) e.pts = set.leaders;
       else {
         const c = geom.verts(targets[0]).reduce((s, p, _, a) => s + dot(p, frame.u) / a.length, 0);
         const s = (set.text ? set.text[0] > c : c >= mid[0] - 1e-6) ? 1 : -1;
         const w = set.text ? set.text[1] - geom.verts(targets[0]).reduce((x, p, _, a) => x + dot(p, frame.v) / a.length, 0) : 1;
-        e.pts = targets.map((id) => anchorOn(id, frame, geom, s, 0.45 * Math.sign(w || 1))).filter(Boolean);
+        e.pts = targets.map((id) => {
+          const f = faces[id];
+          const q = placeOn(id, frame, geom, h, [s, 0.45 * Math.sign(w || 1)]);
+          if (q && f.type === 'plane') return Object.assign(q.p.slice(), { way: to2d(frame, q.n) });
+          if (q && f.type === 'cylinder' && dot(q.n, q.p.map((x, i) => x - [f.x, f.y, f.z][i])) > 0) return q.p; // outside of a shaft: on its surface, not on its rim
+          return anchorOn(id, frame, geom, s, 0.45 * Math.sign(w || 1));
+        }).filter(Boolean);
       }
       e.depth = dot(e.pts[0], frame.n);
+      e.ways = e.pts.map((p) => p.way);
+      e.pts = e.pts.map((p) => [p[0], p[1], p[2]]);
       e.tips = e.pts.map((p) => to2d(frame, p)); // further leaders are projected into the callout's plane
       if (set.text) e.at = set.text;
       else sides[e.tips[0][0] >= mid[0] - 1e-6 ? 1 : -1].push(e);
@@ -308,7 +462,7 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
       if (e.head) continue;
       const { row, at } = e;
       const g = e.D ? distanceLines(row, at, ...e.pts.map((p) => to2d(frame, p)), e.D, h)
-        : withLeaders(row, at, e.tips, h, e.d.kind === 'datum', e.below);
+        : e.path ? datumLines(e) : withLeaders(row, at, e.tips, h, e.d.kind === 'datum', e.below, e.ways);
       for (const x of [Object.assign(e, { g }), ...(e.below || [])]) out.push(entry(x, e));
     }
   }
@@ -318,7 +472,8 @@ export function buildCallouts({ links, extra = {}, datums, faces, geom, pmi }) {
     const { row, at, g, view, frame } = e;
     const m = 0.35 * h;
     return { key: e.key, head: head.key, headAt: head.at, name: e.d.name, kind: e.d.kind, stepType: e.d.stepType || 'datum', view: view.id, frame, depth: head.depth,
-      lines: g.lines, tris: g.tris, box: [at[0] - row.w / 2 - m, at[1] - row.h / 2 - m, at[0] + row.w / 2 + m, at[1] + row.h / 2 + m],
+      lines: g.lines, tris: g.tris, text: { count: row.lines.length, at }, // the first `count` lines are the lettering, centred on `at`
+      box: [at[0] - row.w / 2 - m, at[1] - row.h / 2 - m, at[0] + row.w / 2 + m, at[1] + row.h / 2 + m],
       hidden: Boolean(e.set.hidden), leaders: head.pts };
   }
 }
