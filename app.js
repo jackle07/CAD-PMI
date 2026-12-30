@@ -1906,13 +1906,6 @@ $('btn-export-ap242').addEventListener('click', () => {
 });
 $('btn-export-cancel').addEventListener('click', () => $('modal-export').classList.add('hidden'));
 $('modal-export').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('modal-export').classList.add('hidden'); });
-// "Cylinder_1_B006_B010": MiCAT Planner shows the names of the faces but numbers the characteristics itself, so the
-// face says which balloons belong to it. Only the exported file has these names.
-function withBalloons(name, id, characteristics) {
-  const mine = characteristics.filter((c) => c.balloon && [...(c.features || []), ...(c.features2 || [])].includes(id)).map((c) => c.balloon);
-  const list = [...new Set(mine)].sort((a, b) => a - b).map((n) => `B${String(n).padStart(3, '0')}`);
-  return [name, ...list.slice(0, 6), ...(list.length > 6 ? ['etc'] : [])].join('_');
-}
 $('form-export').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('modal-export').classList.add('hidden');
@@ -1921,7 +1914,7 @@ $('form-export').addEventListener('submit', async (e) => {
     const pmi = pmiView.exportData();
     const resolved = measureUi.resolved();
     // Points, lines, circles and sections only touch their faces, so they do not name them.
-    pmi.names = (resolved?.features || []).filter((f) => !f.constructed && !['point', 'line', 'circle', 'curve', 'section'].includes(f.type)).map(({ id, name, faces }) => ({ name: withBalloons(name, id, resolved.characteristics), faces }));
+    pmi.names = (resolved?.features || []).filter((f) => !f.constructed && !['point', 'line', 'circle', 'curve', 'section'].includes(f.type)).map(({ name, faces }) => ({ name, faces }));
     pmi.charNames = Object.fromEntries((resolved?.characteristics || []).map((c) => [c.balloon ? `b${c.balloon}` : `c${c.id}`, c.name]));
     const all = new FormData($('form-export')).get('export-kind') === 'all' && resolved;
     if (all) pmi.geometry = { features: all.features, paths: all.paths };

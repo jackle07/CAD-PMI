@@ -192,8 +192,8 @@ export function writePmi({ links, extra = {}, dims = {}, names = {}, datums, fac
     written.set(`d${letter}`, { id: feature, aspects: [feature] });
     counts.datums++;
   }
-  // A characteristic's name goes where AP242 has room for it: the name of a tolerance, the description of a distance or
-  // angle, and an ID on each. The name of a dimension is a fixed word that tells readers its type. IDs must be unique.
+  // A characteristic's name goes where AP242 has room for it: the name of a tolerance or distance, the description of
+  // an angle, and an ID on each. IDs must be unique.
   const used = new Set();
   const label = (key, id) => {
     if (!names[key]) return;
@@ -202,6 +202,9 @@ export function writePmi({ links, extra = {}, dims = {}, names = {}, datums, fac
     used.add(name);
     add(`ID_ATTRIBUTE(${stepText(name)},#${id})`);
   };
+  // MiCAT Planner shows the name of a distance, so it carries the user's name. The type word the standard asks for there
+  // moves to the description. Without a name it stays where it belongs.
+  const distance = (key) => (names[key] ? `${stepText(names[key])},'linear distance'` : "'linear distance',$");
   const about = (key) => (names[key] ? stepText(names[key]) : '$');
   let deg = 0;
   const degrees = () => {
@@ -277,7 +280,7 @@ export function writePmi({ links, extra = {}, dims = {}, names = {}, datums, fac
       const to = facesOf(L.faces2);
       if (!to.length || nominal === null) { notes.push(`${who}: a distance needs TO faces and a numeric nominal, skipped`); continue; }
       const [p, q] = [writeAspect(add, pds, faces), writeAspect(add, pds, to)];
-      dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION('linear distance',${about(key)},#${p},#${q})`, [p, q], dim?.fixed ? dim.dir : null);
+      dimension(key, nominal, L.tolerance, `DIMENSIONAL_LOCATION(${distance(key)},#${p},#${q})`, [p, q], dim?.fixed ? dim.dir : null);
     } else if (dim?.type === 'cone') {
       if (!(nominal > 0)) { only('type the angle'); continue; }
       const a = writeAspect(add, pds, faces);
@@ -296,7 +299,7 @@ export function writePmi({ links, extra = {}, dims = {}, names = {}, datums, fac
       else {
         const [o, p] = [origin(dim.ends[0].p), writeAspect(add, pds, faces)];
         const tol = nominal < 0 && parseToleranceStrict(L.tolerance); // on the minus side the direction turns round, and so do the limits
-        dimension(key, Math.abs(nominal), tol ? [tol[1], tol[0]] : L.tolerance, `DIMENSIONAL_LOCATION('linear distance',${about(key)},#${o},#${p})`, [o, p], nominal < 0 ? dim.dir.map((x) => 0 - x) : dim.dir);
+        dimension(key, Math.abs(nominal), tol ? [tol[1], tol[0]] : L.tolerance, `DIMENSIONAL_LOCATION(${distance(key)},#${o},#${p})`, [o, p], nominal < 0 ? dim.dir.map((x) => 0 - x) : dim.dir);
       }
     } else if (!['diameter', 'radius'].includes(L.dim_type) || nominal === null) only(nominal === null ? 'type the nominal' : '');
     else {
