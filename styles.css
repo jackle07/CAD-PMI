@@ -100,8 +100,8 @@ html, body {
 /* Main 3-pane layout */
 .workspace {
   flex: 1;
-  display: grid;
-  grid-template-columns: minmax(290px, 34%) 1fr 310px;
+  display: flex;
+  position: relative;
   min-height: 0;
 }
 .pane {
@@ -344,7 +344,7 @@ html, body {
 .toast.err { border-left: 3px solid var(--red); }
 
 @media (max-width: 1100px) {
-  .workspace { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 280px; }
+  .workspace { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 280px; }
   .pane-inspector { grid-column: 1 / -1; border-top: 1px solid var(--border); }
   .modal-cols { grid-template-columns: 1fr; }
   .drop-grid { grid-template-columns: 1fr; }
@@ -429,3 +429,31 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .st-no { min-width: 16px; color: var(--muted); text-align: right; } .st-path { margin-top: 6px; } .st-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
 .st-none { color: var(--amber); }
 #st-at { white-space: nowrap; } #tab-program .mp-warn { margin: 6px 0; }
+
+/* Windows: widths, floating windows and docking */
+.pane { position: relative; border-right: 0; }
+.pane-header { height: auto; min-height: 36px; flex-wrap: wrap; padding-block: 4px; }
+.pane-controls { flex-wrap: wrap; flex: 1 1 0; min-width: min(100%, 200px); justify-content: flex-end; }
+.pane-title { min-width: 60px; }
+.pane-inspector .pane-header { justify-content: space-between; }
+.btn-dock { font-size: 12px; line-height: 1; min-height: 22px; }
+.splitter { flex: 0 0 7px; cursor: col-resize; background: var(--panel); border-inline: 1px solid var(--border); touch-action: none; }
+.splitter:hover, .splitter:focus-visible { background: var(--accent); outline: 0; }
+.splitter.hidden { display: none; }
+.pane.floating { position: fixed; z-index: 20; border: 1px solid #3f4b5e; border-radius: 8px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.6); }
+.pane.floating .pane-header { cursor: move; touch-action: none; }
+.float-grip { display: none; position: absolute; z-index: 8; touch-action: none; }
+.floating .float-grip { display: block; }
+.float-grip.e { right: 0; top: 36px; bottom: 12px; width: 6px; cursor: ew-resize; } .float-grip.w { left: 0; top: 36px; bottom: 12px; width: 6px; cursor: ew-resize; }
+.float-grip.s { left: 12px; right: 12px; bottom: 0; height: 6px; cursor: ns-resize; }
+.float-grip.se { right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, #64748b 50%); } .float-grip.sw { left: 0; bottom: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.dock-drop { position: absolute; top: 0; bottom: 0; width: 30%; background: rgba(59,130,246,.25); border: 2px solid var(--accent); z-index: 50; pointer-events: none; }
+.dock-drop.left { left: 0; } .dock-drop.right { right: 0; } .dock-drop.hidden { display: none; }
+body.arranging { user-select: none; } body.arranging .pane > :not(.pane-header):not(.float-grip) { pointer-events: none; }
+@media (max-width: 1100px) { .splitter { display: none; } .pane { min-width: 0 !important; } }
+
+/* Axes in the corner of the 3D view */
+.axes-box { position: absolute; left: 10px; bottom: 38px; width: 92px; pointer-events: none; text-align: center; }
+.axes { display: block; width: 92px; height: 92px; overflow: visible; }
+.axes-name { margin-top: -12px; font-size: 11px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmi-edit { bottom: 160px; }

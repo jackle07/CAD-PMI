@@ -60,25 +60,50 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     for (const o of [...group.children]) { group.remove(o); o.geometry.dispose(); o.material.dispose(); }
   }
 
+  // The lettering is turned over when it is looked at from behind, so it always reads the right way.
+  const eye = new THREE.Vector3();
+  const facing = (c) => {
+    const d = eye.copy(camera.position).sub(camera.isOrthographicCamera ? controls.target : eye2.set(...to3d(c.frame, c.depth, c.text.at))).normalize();
+    return d.x * c.frame.n[0] + d.y * c.frame.n[1] + d.z * c.frame.n[2];
+  };
+  const eye2 = new THREE.Vector3();
+  let turned = '';
+  const sides = () => callouts.map((c) => { const k = facing(c); return Math.abs(k) < 0.09 ? 'e' : k < 0 ? 'b' : 'f'; }).join('');
+  controls.addEventListener('change', () => { if (callouts.length && sides() !== turned) draw(); });
+
   function draw() {
     clearGroup();
+    turned = sides();
     const on = $('chk-pmi').checked && !quiet;
     const view = views.find((v) => v.id === active);
-    const shown = on ? callouts.filter((c) => !c.hidden && (!view || view.items.includes(c.key))) : [];
+    const shown = on ? callouts.filter((c) => !c.hidden && (!view || view.items.includes(c.key)) && (c.key === picked || Math.abs(facing(c)) >= 0.09)) : []; // seen edge on it is only a line
     for (const isPicked of [false, true]) {
       const list = shown.filter((c) => (c.key === picked) === isPicked);
       if (!list.length) continue;
       const seg = [];
       const tri = [];
+      const plates = [];
       for (const c of list) {
-        for (const l of c.lines) for (let i = 1; i < l.length; i++) seg.push(...to3d(c.frame, c.depth, l[i - 1]), ...to3d(c.frame, c.depth, l[i]));
+        const [x0, y0, x1, y1] = c.box;
+        for (const p of [[x0, y0], [x1, y0], [x1, y1], [x0, y0], [x1, y1], [x0, y1]]) plates.push(...to3d(c.frame, c.depth, p));
+        const back = facing(c) < 0;
+        c.lines.forEach((l, k) => {
+          const pts = back && k < c.text.count ? l.map(([a, b]) => [2 * c.text.at[0] - a, b]) : l;
+          for (let i = 1; i < pts.length; i++) seg.push(...to3d(c.frame, c.depth, pts[i - 1]), ...to3d(c.frame, c.depth, pts[i]));
+        });
         for (const t of c.tris) for (const p of t) tri.push(...to3d(c.frame, c.depth, p));
       }
       const color = isPicked ? PICKED : COLOR;
+      // A dark plate behind the lettering keeps it readable on light parts.
+      const plate = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(plates, 3)),
+        new THREE.MeshBasicMaterial({ color: 0x0d1117, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      plate.renderOrder = 4;
+      plate.frustumCulled = false;
+      group.add(plate);
       const lg = new LineSegmentsGeometry().setPositions(seg);
       const tg = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
-      // Solid where visible, faint where the part is in front.
-      for (const hiddenPass of [true, false]) {
+      // Hidden where the part is in front. Only the selected callout shows faintly through it.
+      for (const hiddenPass of isPicked ? [true, false] : [false]) {
         const opt = { color, transparent: true, opacity: hiddenPass ? 0.28 : 1, depthTest: !hiddenPass, depthWrite: false, toneMapped: false };
         const line = new LineSegments2(hiddenPass ? lg.clone() : lg, new LineMaterial({ ...opt, linewidth: isPicked ? 2 : 1.5 }));
         const fill = new THREE.Mesh(hiddenPass ? tg.clone() : tg, new THREE.MeshBasicMaterial({ ...opt, side: THREE.DoubleSide }));

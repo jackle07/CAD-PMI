@@ -41,6 +41,7 @@
       </div>
 
       <div class="toolbar-group toolbar-right">
+        <button id="btn-reset-windows" class="btn hidden" title="Put the three windows back in their normal places">Reset windows</button>
         <button id="btn-validate" class="btn">Validate <span id="val-badge" class="badge hidden">0</span></button>
         <button id="btn-export-csv" class="btn" title="Download all balloons with their values">Balloon table</button>
         <button id="btn-export-ap242" class="btn btn-accent">Export AP242</button>
@@ -52,7 +53,7 @@
       <!-- Left: PDF Drawing Viewer -->
       <section class="pane pane-pdf">
         <div class="pane-header">
-          <span class="pane-title">Drawing (PDF)</span>
+          <span class="pane-title">Drawing</span>
           <div class="pane-controls">
             <input id="inp-go-balloon" class="input input-xs" type="number" min="1" placeholder="#" title="Jump to balloon number" />
             <button id="btn-go-balloon" class="btn btn-xs">Go</button>
@@ -139,6 +140,7 @@
 
       <!-- Right: Inspector & GD&T Studio -->
       <aside class="pane pane-inspector">
+        <div class="pane-header"><span class="pane-title">Features and characteristics</span></div>
         <nav class="tabs">
           <button class="tab active" data-tab="features">Features <span id="features-count" class="badge badge-subtle">0</span></button>
           <button class="tab" data-tab="chars">Characteristics <span id="chars-count" class="badge badge-subtle">0</span></button>
