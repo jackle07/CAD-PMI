@@ -61,8 +61,10 @@
             <span id="pdf-page-label" class="muted-xs">—</span>
             <button id="btn-pdf-next" class="btn btn-xs" title="Next page">▶</button>
             <button id="btn-pdf-fit" class="btn btn-xs" title="Fit drawing">Fit</button>
-            <button id="btn-balloon" class="btn btn-xs" title="Click a dimension on the drawing to put a balloon next to it">+ Balloon</button>
+            <button id="btn-balloon" class="btn btn-xs" title="Right-click a dimension on the drawing to add a balloon">+ Balloon</button>
             <select id="sel-balloon-color" class="select select-xs" title="Color of all balloons" aria-label="Color of all balloons"></select>
+            <button id="btn-balloon-smaller" class="btn btn-xs" title="Make all balloons smaller" aria-label="Make all balloons smaller">◯−</button>
+            <button id="btn-balloon-larger" class="btn btn-xs" title="Make all balloons larger" aria-label="Make all balloons larger">◯+</button>
             <button id="btn-ballooned" class="btn btn-xs" title="Download the drawing with your balloons">Ballooned PDF</button>
             <label class="chk-inline" title="Show only numbers detected inside vector circles">
               <input id="chk-circled-only" type="checkbox" /> Circled
@@ -70,7 +72,7 @@
           </div>
         </div>
         <div id="pdf-viewport" class="pdf-viewport">
-          <div id="balloon-hint" class="balloon-hint hidden">Click a dimension or tolerance. Press Esc when you are done.</div>
+          <div id="balloon-hint" class="balloon-hint hidden">Right-click a dimension or tolerance on the drawing and choose Add balloon here.</div>
           <form id="balloon-bar" class="balloon-bar hidden">
             <label>Balloon <input id="inp-balloon-n" class="input input-xs" type="number" min="1" max="9999" step="1" /></label>
             <label class="balloon-own">Type <select id="sel-balloon-type" class="select"></select></label>
