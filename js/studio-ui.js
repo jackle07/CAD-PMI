@@ -28,7 +28,7 @@ const LETTERS = [...'ABCDEFGH'];
 const COLOR = { sel: 0xfacc15, path: 0x22d3ee, built: 0xc084fc, ghost: 0xf472b6 };
 
 export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {} }) {
-  // remember: keep the project in this browser between visits. Otherwise the app saves it through saveData and loadData.
+  // remember: keep the project in this browser between visits, with save and load buttons in the Program tab. Otherwise the app saves it through saveData and loadData.
   const panel = Object.fromEntries(['features', 'chars', 'program'].map((k) => [k, document.getElementById(`tab-${k}`)]));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   let project = null; let projectId = null; let opening = null;
@@ -481,7 +481,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
         <label class="chk-inline"><input id="mp-moves" type="checkbox" ${showMoves ? 'checked' : ''} /> Show the whole path in 3D</label>
         ${plan.notes.length ? `<details ${errs ? 'open' : ''}><summary>${plan.notes.length} thing(s) to check</summary><div class="list-stack">${plan.notes.map((n) => `<div class="list-card issue-${n.level}"><div class="list-card-sub">${n.who ? `<b>${esc(n.who)}</b>: ` : ''}${esc(n.message)}</div></div>`).join('')}</div></details>` : ''}
         <details><summary>Names in the CMM program</summary>${plan.chars.map((c) => `<div class="muted-xs"><b>${esc(names.chars.get(c))}</b>: ${esc(c.features.map((f) => names.features.get(f)).join(', '))}${c.refs?.length ? ` | ${c.refs.join(' ')}` : ''}</div>`).join('')}</details>
-        <div class="action-stack"><button data-act="dmis" class="btn btn-accent">Download CMM program (DMIS)</button><button data-act="csv" class="btn">Download names and limits (CSV)</button></div></div>`}`;
+        <div class="action-stack"><button data-act="dmis" class="btn btn-accent">Download CMM program (DMIS)</button><button data-act="csv" class="btn">Download names and limits (CSV)</button></div></div>`}${remember ? `<hr class="sep" /><div class="label">Project file</div><div class="muted-xs">Features, paths and characteristics are saved in this browser. Save a file to keep or share them.</div>
+      <div class="field-row mt-sm">${button('savefile', 'Save project')}<label class="btn btn-xs">Load project<input id="mp-load" type="file" accept=".json" hidden /></label></div>` : ''}`;
   }
   const HTML = { features: featuresHtml, chars: charsHtml, program: programHtml };
 
@@ -553,11 +554,13 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       createChar(kind, { balloon: n, nominal: p?.nominal || '', tolerance: p?.tolerance || '', text: p?.text_on_drawing || '', ...(g ? { gdt: { value: g.value || '', dia: Boolean(g.dia), mod: g.mod || null, refs: g.refs || [] } } : {}) });
     },
     giveballoon: () => { const c = current(); c.balloon = balloon; balloon = null; syncLink(c); changed(); }, noballoon: () => { balloon = null; render(); },
+    savefile: () => download(`${stem()}.cadproject.json`, JSON.stringify({ model: fileId(), project }, null, 1), 'application/json'),
     build, dmis: () => download(`${stem()}.dmi`, toDmis(plan, assignNames(plan), stem()), 'text/plain'), csv: () => download(`${stem()}_characteristics.csv`, toCsv(plan, assignNames(plan)), 'text/csv'),
   };
   function edited(el) {
     const d = el.dataset; const n = Number(el.value); const c = current();
     if (el.id === 'mp-find') { query = el.value; render(); return; }
+    if (el.id === 'mp-load') { loadFile(el.files[0]); return; }
     if (el.id === 'mp-numbers') { if (el.value) { sel = [construct(project, { op: el.value, from: [], params: Object.fromEntries(Object.entries(OPS[el.value].params).map(([k, [, v]]) => [k, v])) }).id]; changed(); } return; }
     if (d.found) { found.items[d.found].on = el.checked; render(); return; }
     if (d.foundkind) { shownFound().filter((x) => x.kind === d.foundkind).forEach((x) => { x.on = el.checked; }); render(); return; }
