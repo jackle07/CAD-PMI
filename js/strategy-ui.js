@@ -7,6 +7,7 @@ import { add, dot, featureById, len, sub, unit } from './project-model.js';
 
 const STATE = { ok: 0x4ade80, off: 0xef4444, edge: 0xfb923c, blocked: 0xd946ef, skip: 0x6b7280, wait: 0x22d3ee };
 const WHY = { off: 'off the face', edge: 'too close to an edge', blocked: 'not reachable without a collision', skip: 'switched off by you' };
+const FITS = [['ls', 'Least squares'], ['mz', 'Minimum zone'], ['mi', 'Largest inscribed'], ['mc', 'Smallest circumscribed']]; const fitsFor = (t) => (['circle', 'cylinder', 'sphere'].includes(t) ? FITS : ['plane', 'line', 'cone'].includes(t) ? FITS.slice(0, 2) : []);
 const DIRS = [['', 'Automatic'], ['along', 'Along the feature'], ['-along', 'Along it, other way'], ['+Z', '+Z'], ['-Z', '-Z'], ['+X', '+X'], ['-X', '-X'], ['+Y', '+Y'], ['-Y', '-Y']];
 const TWO = ['helix', 'genline', 'ring', 'grid']; const FREE = ['curve', 'scurve', 'points'];
 const round1 = (v) => Math.round(v * 10) / 10; const deg = (v) => Math.round((((v % 360) + 360) % 360) * 10) / 10;
@@ -157,7 +158,7 @@ export function createStrategy(ctx) {
       ${T ? `<div class="mp-hint">${T.help}<div class="field-row mt-sm">${FREE.includes(tool) ? button('st-finish', `Finish (${clicks.length})`, '', 'btn-accent') + button('st-undo', 'Undo point') : ''}${button('st-cancel', 'Done')}</div></div>` : ''}
       <div class="mp-tools">${f.type === 'point' ? '' : button('st-suggest', list.length ? 'Replace with suggested paths' : 'Start from suggested paths', '', list.length ? '' : 'btn-accent')}${alike.length ? button('st-twins', `Copy to ${alike.length} equal ${alike.length === 1 ? 'feature' : 'features'}`) : ''}</div>
       ${list.length ? '<div class="muted-xs">Drag the white dots on the model to move the chosen path. Click a point to switch it off or on.</div>' : ''}
-      <div class="label mt-sm">Probe</div><div class="mp-fields"><label class="mp-field"><span>Stylus comes from</span><select class="select" data-st="dir">${DIRS.map(([v, t]) => `<option value="${v}" ${v === (f.probe?.dir || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>${field('data-st="approach" min="0" placeholder="Automatic"', f.probe?.approach || '', 'Approach (mm)')}</div>
+      <div class="label mt-sm">Probe</div><div class="mp-fields"><label class="mp-field"><span>Stylus comes from</span><select class="select" data-st="dir">${DIRS.map(([v, t]) => `<option value="${v}" ${v === (f.probe?.dir || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>${field('data-st="approach" min="0" placeholder="Automatic"', f.probe?.approach || '', 'Approach (mm)')}${fitsFor(f.type).length ? `<label class="mp-field"><span>Evaluation</span><select class="select" data-st="fit"><option value="">As set in the CMM software</option>${fitsFor(f.type).map(([v, t]) => `<option value="${v}" ${v === f.fit ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}</div>
       ${now?.hits.length ? `<div class="field-row">${button('st-play', playing ? '■ Stop' : '▶ Play the moves')}<input type="range" min="0" max="${now.hits.length - 1}" value="${at}" data-st="at" aria-label="Point" /><span class="muted-xs" id="st-at">${at + 1} of ${now.hits.length}</span></div>` : ''}`;
   }
   function listHtml(query) { // every measured feature with a word on how it is measured
@@ -180,7 +181,7 @@ export function createStrategy(ctx) {
     'st-droppt': (d) => { const p = path(); p.pts.splice(Number(d.i), 1); delete p.off; if (!p.pts.length) { P().paths = P().paths.filter((x) => x !== p); pid = null; } ctx.changed(); }, 'st-alloff': () => { delete path().off; ctx.changed(); }, 'st-play': play, 'st-make': () => { const x = newFace; newFace = null; const f = ctx.makeFace(x); if (f) open(f.id, true); },
   };
   function copyTo(f, x) { // the same paths on an equal feature, measured from its own end
-    const a = setup(f); const b = setup(x); if (!a || !b) return; const pid0 = new Set(ctx.pathsOf(x.id).map((p) => p.id)); P().paths = P().paths.filter((p) => !pid0.has(p.id)); if (f.probe) x.probe = { ...f.probe }; else delete x.probe;
+    const a = setup(f); const b = setup(x); if (!a || !b) return; const pid0 = new Set(ctx.pathsOf(x.id).map((p) => p.id)); P().paths = P().paths.filter((p) => !pid0.has(p.id)); if (f.probe) x.probe = { ...f.probe }; else delete x.probe; if (f.fit) x.fit = f.fit; else delete x.fit;
     const same = a.round && dot(a.g.axis, b.g.axis) >= 0; const shift = (s) => { const k = s - a.round.lo; return Math.min(b.round.hi, Math.max(b.round.lo, same || Math.abs(dot(a.g.axis, b.g.axis)) < 0.999 ? b.round.lo + k : b.round.hi - k)); }; const d = sub(x.geometry.p, f.geometry.p);
     for (const p of paths()) { const { id, name, featureId, ...q } = structuredClone(p); for (const k of ['s', 's0', 's1']) if (q[k] !== undefined) q[k] = shift(q[k]); if (q.pts) q.pts = q.pts.map((e) => (e.p ? { ...e, p: add(e.p, d) } : add(e, d))); ctx.addPath(x.id, q); }
   }
@@ -189,6 +190,7 @@ export function createStrategy(ctx) {
     if (el.id === 'st-find') { ctx.setQuery(el.value); return true; } const k = el.dataset.st; if (!k) return false; const f = feature(); const p = path(); const v = Number(el.value); const s = setup(f);
     if (k === 'at') { at = v; probing = true; const o = document.getElementById('st-at'); if (o) o.textContent = `${at + 1} of ${fresh()?.hits.length || 0}`; redraw(); return true; }
     if (k === 'dir' || k === 'approach') { f.probe = { ...f.probe, [k]: k === 'dir' ? el.value : Math.max(0, v) || 0 }; if (!f.probe.dir) delete f.probe.dir; if (!f.probe.approach) delete f.probe.approach; if (!Object.keys(f.probe).length) delete f.probe; ctx.changed(); return true; }
+    if (k === 'fit') { if (el.value) f.fit = el.value; else delete f.fit; ctx.changed(); return true; }
     if (!p) return true; if (k === 'name') p.name = el.value.trim(); else if (k === 'closed' || k === 'reverse') p[k] = el.checked;
     else if (k === 'by') { if (el.value === 'step') p.step = 5; else delete p.step; delete p.off; }
     else if (el.value === '' || !Number.isFinite(v)) { ctx.render(); return true; }

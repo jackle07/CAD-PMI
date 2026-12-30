@@ -571,6 +571,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     note('error', f.name, `left out because ${f.fail}`);
   }
 
+  const fitted = features.filter((f) => !f.fail && f.src.fit); if (fitted.length) note('warning', null, `the evaluation method of ${fitted.length} feature(s) is written as GEOALG lines. Check after the import that your CMM software took them over${fitted.some((f) => f.src.fit === 'mz') ? ', minimum zone first' : ''}`);
   const bare = features.filter((f) => f.noPath);
   if (bare.length) note('warning', null, `${bare.length} feature(s) have no measuring path and are not measured: ${bare.slice(0, 8).map((f) => f.name).join(', ')}${bare.length > 8 ? ' and more' : ''}`);
 
@@ -833,13 +834,15 @@ export function toDmis(plan, names, partName) {
   };
   const isDone = new Set(); const madeOf = (f) => (f.op ? f.from.every(madeOf) : isDone.has(f)); let baseDone = !plan.base; const written = new Set();
   const writeBuilt = (f) => { if (written.has(f)) return; f.from.filter((x) => x.op).forEach(writeBuilt); written.add(f); construction(f); };
-  let appr = null; let index = 0;
+  let appr = null; let index = 0; const chosen = new Set(plan.features.filter((f) => f.src.fit).map((f) => f.kind)); const fitNow = {}; const GEOALG = { ls: 'LSTSQR', mz: 'MINMAX', mi: 'MAXINS', mc: 'MINCIR' };
   for (const s of plan.steps) {
     if (s.t === 'sensor') w(`SNSLCT/S(${s.s.name})`);
     else if (s.t === 'goto') w(`GOTO/${xyz(s.p)}`);
     else if (s.t === 'begin') {
       index = 0;
       if (s.f.appr !== appr) { appr = s.f.appr; w(`SNSET/APPRCH,${num(appr, 4)}`); w(`SNSET/RETRCT,${num(appr, 4)}`); }
+      const shape = { plane: 'PLANE', circle: 'CIRCLE', cylinder: 'CYLNDR', cone: 'CONE', line: 'LINE', sphere: 'SPHERE' }[s.f.kind];
+      if (chosen.has(s.f.kind)) { const g = GEOALG[s.f.src.fit || 'ls']; if (fitNow[shape] !== g) { fitNow[shape] = g; w(`GEOALG/${shape},${g}`); } } // stays on until the next one, so the others of this kind get least squares
       if (s.f.kind !== 'points') w(`MEAS/${{ plane: 'PLANE', circle: 'CIRCLE', cylinder: 'CYLNDR', cone: 'CONE', line: 'LINE', sphere: 'SPHERE', point: 'POINT', slot: 'CPARLN' }[s.f.kind]},F(${F(s.f)}),${s.f.hits.length}`);
     } else if (s.t === 'hit') {
       if (s.f.kind === 'points') w(`MEAS/POINT,F(${F(s.f, index)}),1`);
@@ -882,13 +885,13 @@ const cell = (v) => {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export function toCsv(plan, names) {
-  const rows = [['characteristic', 'balloon', 'type', 'feature', 'second_feature', 'nominal', 'lower_tol', 'upper_tol', 'datums', 'modifier', 'x', 'y', 'z', 'i', 'j', 'k', 'diameter', 'points', 'text_on_drawing']];
-  const place = (f) => [...toFrame(plan.base?.frame, f.center).map((v) => num(v, 4)), ...dirToFrame(plan.base?.frame, f.axis || f.hits[0]?.n || [0, 0, 0]).map((v) => num(v, 6)), f.dia ? num(f.dia, 4) : '', f.op ? 'constructed' : f.hits.length];
+  const rows = [['characteristic', 'balloon', 'type', 'feature', 'second_feature', 'nominal', 'lower_tol', 'upper_tol', 'datums', 'modifier', 'x', 'y', 'z', 'i', 'j', 'k', 'diameter', 'points', 'evaluation', 'text_on_drawing']];
+  const place = (f) => [...toFrame(plan.base?.frame, f.center).map((v) => num(v, 4)), ...dirToFrame(plan.base?.frame, f.axis || f.hits[0]?.n || [0, 0, 0]).map((v) => num(v, 6)), f.dia ? num(f.dia, 4) : '', f.op ? 'constructed' : f.hits.length, { ls: 'least squares', mz: 'minimum zone', mi: 'largest inscribed', mc: 'smallest circumscribed' }[f.src.fit] || ''];
   for (const c of plan.chars) {
     const f = c.features[0];
     rows.push([names.chars.get(c), c.balloon, c.code, names.features.get(f), names.features.get(c.features[1]), c.nominal, c.lower, c.upper, (c.refs || []).join(' '), c.mod, ...place(f), c.src.text]);
   }
-  for (const c of plan.calcs) rows.push([cleanName(charName(c)), c.balloon, 'CALC', c.expr, '', c.nominal, ...(parseToleranceStrict(c.tolerance) || ['', '']).map((v, i) => (i || v === '' ? v : -v)), ...Array(11).fill(''), c.text]);
+  for (const c of plan.calcs) rows.push([cleanName(charName(c)), c.balloon, 'CALC', c.expr, '', c.nominal, ...(parseToleranceStrict(c.tolerance) || ['', '']).map((v, i) => (i || v === '' ? v : -v)), ...Array(12).fill(''), c.text]);
   for (const f of [...plan.features, ...plan.built].filter((x) => !plan.chars.some((c) => c.features.includes(x)))) {
     rows.push(['', '', f.datums.length ? 'DATUM' : 'FEATURE', names.features.get(f), '', '', '', '', f.datums.join(' '), '', ...place(f), '']);
   }
