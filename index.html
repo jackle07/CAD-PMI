@@ -94,6 +94,29 @@
             <div>No STEP model loaded</div>
             <button class="btn btn-primary btn-sm" data-open-modal="1">Open STEP</button>
           </div>
+          <div id="pmi-bar" class="pmi-bar hidden">
+            <label class="chk-inline"><input id="chk-pmi" type="checkbox" checked /> PMI</label>
+            <div id="pmi-views" class="pmi-views" role="group" aria-label="PMI views"></div>
+            <button id="btn-pmi-save-view" class="btn btn-xs" title="Save the current camera direction as a PMI view">+ Save view</button>
+            <button id="btn-pmi-del-view" class="btn btn-xs hidden" title="Delete this saved view">Delete view</button>
+            <button id="btn-pmi-unhide" class="btn btn-xs hidden"></button>
+            <button id="btn-pmi-smaller" class="btn btn-xs" title="Smaller callouts" aria-label="Smaller callouts">A−</button>
+            <button id="btn-pmi-larger" class="btn btn-xs" title="Larger callouts" aria-label="Larger callouts">A+</button>
+            <form id="pmi-view-form" class="pmi-form hidden">
+              <input id="inp-pmi-view" class="input" aria-label="View name" maxlength="40" />
+              <button class="btn btn-xs btn-primary" type="submit">Save</button>
+              <button id="btn-pmi-view-cancel" class="btn btn-xs" type="button">Cancel</button>
+            </form>
+          </div>
+          <div id="pmi-edit" class="pmi-edit hidden">
+            <strong id="pmi-edit-name"></strong>
+            <label class="chk-inline">Show in <select id="sel-pmi-view" class="select"></select></label>
+            <button id="btn-pmi-place" class="btn btn-xs" title="Click a linked face to set where the leader line points">Place leader</button>
+            <button id="btn-pmi-add" class="btn btn-xs" title="Click a linked face to add another leader line">Add leader</button>
+            <button id="btn-pmi-hide" class="btn btn-xs">Hide</button>
+            <button id="btn-pmi-reset" class="btn btn-xs" title="Go back to the automatic position">Reset</button>
+            <span id="pmi-hint" class="muted-xs"></span>
+          </div>
           <div id="hud-hover" class="hud-chip hidden"></div>
           <div id="hud-meta" class="hud-meta hidden"></div>
         </div>
