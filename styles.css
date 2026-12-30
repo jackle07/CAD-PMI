@@ -406,3 +406,4 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .export-choice input { margin-top: 3px; }
 #modal-links label.field { display: block; margin-bottom: 14px; } #modal-links label.field .muted-xs { display: block; margin-bottom: 4px; }
 .links-report { border: 1px solid var(--amber); border-radius: 6px; padding: 8px 10px; margin-bottom: 14px; font-size: 13px; line-height: 1.5; max-height: 200px; overflow: auto; }
+.btn-icon { padding: 6px 10px; font-size: 15px; line-height: 1; } .btn:disabled { opacity: .4; cursor: default; }

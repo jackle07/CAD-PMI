@@ -1385,6 +1385,7 @@ async function loadStep(path) {
     measureUi.loadData?.(measureStore.read());
     applyProject(proj);
     renderPickedChips();
+    await startUndo();
     setStatus(`${info.name} (${info.n_faces} faces${info.cached ? ', cached' : ''})`);
     toast(`Loaded ${info.name} in ${info.cached ? 'cache' : `${info.timings?.total_s}s`}`, 'ok');
     if (info.unread_faces) toast(`${info.unread_faces} faces could not be read and are missing from the view`, 'err');
@@ -1529,6 +1530,77 @@ async function keepMeasure() {
   await measureUi.settled?.();
   measureStore.write(measureUi.saveData?.() || null);
 }
+// ------------------------------------------------------------------ Undo and redo
+// Keeps copies of all work on the open model: links, datums, callouts, features, paths and characteristics.
+const undoLog = { uid: null, past: [], now: null, future: [], timer: 0, busy: false };
+async function workCopy() {
+  await measureUi.settled?.();
+  const { links, datums, pmi } = await apiJson('/api/project');
+  const measure = measureUi.saveData?.();
+  if (!measure) return null; // the model is still opening
+  for (const L of Object.values(links)) delete L.summary;
+  return JSON.stringify({ links, datums, pmi, measure });
+}
+function showUndo() {
+  $('btn-undo').disabled = !undoLog.past.length;
+  $('btn-redo').disabled = !undoLog.future.length;
+}
+async function startUndo() { // after a model is opened
+  Object.assign(undoLog, { uid: state.model?.uid, past: [], now: null, future: [] });
+  showUndo();
+  await measureUi.refresh();
+  const uid = undoLog.uid;
+  const copy = await workCopy();
+  if (undoLog.uid === uid) undoLog.now ??= copy;
+}
+async function noteEdit() {
+  clearTimeout(undoLog.timer);
+  undoLog.timer = 0;
+  if (undoLog.busy || !state.model || undoLog.uid !== state.model.uid) return;
+  const copy = await workCopy();
+  if (undoLog.busy || !copy || copy === undoLog.now || undoLog.uid !== state.model?.uid) return;
+  if (undoLog.now) undoLog.past.push(undoLog.now);
+  undoLog.now = copy;
+  undoLog.future = [];
+  let size = 0; // at most 100 steps and about 100 MB
+  const from = undoLog.past.findLastIndex((c) => (size += c.length) > 5e7);
+  undoLog.past.splice(0, Math.max(from + 1, undoLog.past.length - 100));
+  showUndo();
+}
+work.onEdit = () => { clearTimeout(undoLog.timer); undoLog.timer = setTimeout(noteEdit, 150); };
+async function stepUndo(from, to) {
+  if (undoLog.busy) return;
+  if (undoLog.timer) await noteEdit(); // the last edit is not in the list yet
+  if (!undoLog[from].length || undoLog.uid !== state.model?.uid) return;
+  undoLog.busy = true;
+  try {
+    const copy = undoLog[from].pop();
+    undoLog[to].push(undoLog.now);
+    const { measure, ...rest } = JSON.parse(copy);
+    const proj = await apiJson('/api/project/restore', { method: 'POST', body: JSON.stringify(rest) });
+    measureUi.loadData(measure);
+    applyProject(proj);
+    await measureUi.refresh();
+    showUnballooned();
+    clearTimeout(undoLog.timer);
+    undoLog.timer = 0;
+    undoLog.now = (await workCopy()) || copy;
+  } catch (e) { toast(e.message, 'err'); }
+  undoLog.busy = false;
+  showUndo();
+}
+const undo = () => stepUndo('past', 'future');
+const redo = () => stepUndo('future', 'past');
+$('btn-undo').addEventListener('click', undo);
+$('btn-redo').addEventListener('click', redo);
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !['z', 'y'].includes(e.key.toLowerCase())) return;
+  if (e.target.matches?.('textarea, input:not([type=checkbox]):not([type=radio]):not([type=file])')) return; // undo typing instead
+  if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+  e.preventDefault();
+  if (e.key.toLowerCase() === 'y' || e.shiftKey) redo(); else undo();
+});
+
 work.onChange = (unsaved) => $('unsaved-dot').classList.toggle('hidden', !unsaved);
 
 async function saveProject() {
@@ -1614,6 +1686,7 @@ $('form-links').addEventListener('submit', async (e) => {
     const res = await apiJson('/api/project/import-links', { method: 'POST', body: fd });
     measureUi.loadData?.(null);
     applyProject(res.project);
+    await measureUi.refresh();
     const done = `Loaded ${Object.keys(res.project.links).length} balloon links and ${Object.keys(res.project.datums).length} datums. ${res.faces} of ${res.wanted} linked faces were found.`;
     if (res.problems.length) linksReport([done, 'Check these and pick the missing faces again:', ...res.problems]);
     else { $('modal-links').classList.add('hidden'); toast(done, 'ok'); }
@@ -1622,6 +1695,15 @@ $('form-links').addEventListener('submit', async (e) => {
   }
 });
 
+$('btn-open-example').addEventListener('click', async () => {
+  $('modal-files').classList.add('hidden');
+  if (!(await mayDiscard())) return;
+  try {
+    await clearProject();
+    await loadPdf(samplePaths.pdf);
+    await loadStep(samplePaths.example);
+  } catch (e) { toast(e.message, 'err'); }
+});
 $('btn-open-project').addEventListener('click', () => { $('modal-files').classList.add('hidden'); $('inp-load-project').click(); });
 $('btn-save-project').addEventListener('click', saveProject);
 $('inp-load-project').addEventListener('change', (e) => {
@@ -1659,7 +1741,7 @@ async function boot() {
   const proj = await apiJson('/api/project');
   applyProject(proj);
   await loadPdf(samplePaths.pdf);
-  await loadStep(samplePaths.step);
+  await loadStep(new URLSearchParams(location.search).has('example') ? samplePaths.example : samplePaths.step); // the sample opens empty
 }
 
 boot().catch((e) => toast(`Init error: ${e.message}`, 'err'));

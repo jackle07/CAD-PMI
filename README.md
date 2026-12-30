@@ -2,7 +2,7 @@
 
 Link the balloons on a drawing to the faces of a STEP model, define datums and GD&T, and export AP242 with the PMI attached.
 
-Everything runs in the browser. Files you open are not uploaded. The site always opens with an invented sample bracket.
+Everything runs in the browser. Files you open are not uploaded. The site always opens with an invented sample bracket and its drawing, with nothing linked yet. **Open Files > Load finished example** shows the same part with everything done. **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) cover links, datums, callouts, features, paths and characteristics.
 
 ## Save and load a project
 
