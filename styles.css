@@ -399,3 +399,6 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .modal-small p { margin: 0 0 14px; line-height: 1.5; }
 .unsaved-actions { justify-content: flex-end; flex-wrap: wrap; }
 #modal-unsaved { z-index: 1200; }
+.mp-found { font-size: 12px; padding: 2px 0; } .mp-mini { width: auto; font-size: 11px; padding: 2px 4px; }
+.mp-sticky { position: sticky; bottom: 0; background: var(--panel, #161b22); padding: 8px 0; }
+.mp-found .mp-grow { flex-direction: row; align-items: center; gap: 6px; }

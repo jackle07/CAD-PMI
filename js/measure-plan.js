@@ -3,6 +3,7 @@
 // Coordinates are the CAD model's. "dir" always points from the stylus tip back to the probe head.
 import { parseToleranceStrict, toFloat } from './project-core.js';
 import { CHARS, OPS, charName, checkCharacteristic, distanceBetween, featureById, importLinks, tryGeometry } from './project-model.js';
+import { sphereCentre } from './recognize.js';
 
 export const DEFAULTS = {
   up: '+Z', tipDia: 3, shaftDia: 2, stylusLength: 50, headDia: 20, approach: 3, clearance: 20,
@@ -226,7 +227,7 @@ export function splitFeatures(faceIds, faces) {
       const n = [f.ax, f.ay, f.az]; const at = [f.x, f.y, f.z];
       const g = groups.find((o) => o.type === 'plane' && Math.abs(dot(o.axis, n)) > 0.99999 && Math.abs(dot(sub(at, o.at), o.axis)) < 0.005);
       if (g) g.faces.push(id); else groups.push({ type: 'plane', faces: [id], axis: n, at });
-    } else if (f.type === 'sphere') groups.push({ type: 'sphere', faces: [id], at: [f.x, f.y, f.z], dia: f.dia });
+    } else if (f.type === 'sphere') groups.push({ type: 'sphere', faces: [id], dia: f.dia });
     else groups.push({ type: 'surface', faces: [id] });
   }
   return groups;
@@ -250,6 +251,9 @@ function shapeRound(g, patch) {
 }
 
 // ---------------------------------------------------------------- plan
+// Constructions that have a DMIS form. The others stay in the project but not in the program.
+const IN_DMIS = new Set(['intersect', 'symmetry', 'project', 'fitline', 'fitcircle', 'fitplane', 'fitsphere', 'fitcylinder', 'fitcone', 'parallel', 'perpendicular', 'dropline', 'square', 'tangent', 'axis', 'center', 'coneat', 'conedistance', 'apex',
+  'theoretical', 'theoline', 'theoplane', 'theocircle', 'theocylinder', 'theosphere']);
 const AXES = { '+X': [1, 0, 0], '-X': [-1, 0, 0], '+Y': [0, 1, 0], '-Y': [0, -1, 0], '+Z': [0, 0, 1], '-Z': [0, 0, -1] };
 const axisName = (d) => { const e = Object.entries(AXES).find(([, a]) => dot(a, d) > 0.9999); return e ? e[0] : null; };
 
@@ -308,7 +312,7 @@ export function measuredGeometry(mesh, g, type = g.type, at = null) {
     const n = normal(); const c = add(center, n, dot(sub(g.at, center), n)); // on the exact plane
     return { kind: 'plane', p: c, d: n, size: 2 * patch.tris.reduce((m, t) => Math.max(m, ...t.v.map((q) => dist(q, c))), 0) };
   }
-  if (g.type === 'sphere') return { kind: 'sphere', p: g.at, r: g.dia / 2, inner: patch.tris.reduce((s, t) => s + t.area * dot(t.n, unit(sub(t.v[0], g.at))), 0) < 0 };
+  if (g.type === 'sphere') { const p = sphereCentre(mesh, g.faces); return p && { kind: 'sphere', p, r: g.dia / 2, inner: patch.tris.reduce((s, t) => s + t.area * dot(t.n, unit(sub(t.v[0], p))), 0) < 0 }; }
   if (!round) return { kind: 'surface', p: center, d: patch.tris.length ? patch.tris[0].n : [0, 0, 1] };
   if (type === 'circle') return { kind: 'circle', p: round.axisAt(at.s), d: g.axis, r: round.radiusAt(at.s), inner: round.inner };
   const m = (round.lo + round.hi) / 2; const out = { kind: g.type, p: round.axisAt(m), d: g.axis, r: round.radiusAt(m), h0: round.lo - m, h1: round.hi - m, inner: round.inner };
@@ -318,6 +322,7 @@ export function measuredGeometry(mesh, g, type = g.type, at = null) {
 }
 // The faces of a picked feature as one group for path and mesh work.
 export function groupOf(feature, faces) {
+  if (feature.type === 'slot') return { type: 'surface', faces: feature.faces };
   const gs = splitFeatures(feature.faces, faces);
   return gs.length > 1 && gs.every((g) => g.type === gs[0].type && g.type === 'surface') ? { type: 'surface', faces: feature.faces } : gs[0];
 }
@@ -332,6 +337,14 @@ export function importOld(project, links, datums, mesh, faces) {
     }
     const geometry = measuredGeometry(mesh, g); return geometry && { faces: g.faces, type: g.type, geometry };
   });
+}
+
+// Ten points around a slot at mid height: two on each side, three on each round end.
+export function slotPoints(g) {
+  const v = cross(g.d, g.u); const R = g.width / 2; const half = (g.length - g.width) / 2; const out = [];
+  const put = (k, x, y) => { const n = add(g.u.map((e) => -e * x), v, -y); out.push({ p: add(add(g.p, g.u, k * half), n, -R), n }); };
+  for (const k of [1, -1]) { for (const a of [-60, 0, 60]) { const t = (a * Math.PI) / 180; put(k, k * Math.cos(t), k * Math.sin(t)); } for (const h of [0.6, -0.6]) { const y = k; const n = v.map((e) => -e * y); out.push({ p: add(add(g.p, g.u, -k * h * half * (k > 0 ? -1 : 1) * k), n, -R), n }); } }
+  return out;
 }
 
 export async function buildPlan({ mesh, faces, project, options = {}, onProgress = () => {} }) {
@@ -363,6 +376,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     if (src.type === 'circle') { f.own = own.filter((p) => p.type !== 'circle' || Math.abs(p.s - src.at.s) < 1e-6); f.at = src.at.s; }
     if (src.type === 'line' && !own.length) f.own = [{ type: 'curve', pts: [src.at.a, src.at.b], count: 3 }];
     if (src.type === 'point') f.own = [{ type: 'points', pts: [{ p: src.at.p, n: src.at.n }] }];
+    if (src.type === 'slot' && !own.length) f.own = [{ type: 'points', pts: slotPoints(src.geometry) }];
     if (src.type === 'curve' && !own.length) f.own = [{ type: 'points', pts: src.at.pts }];
     features.push(f);
   }
@@ -441,7 +455,8 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
       const smallest = Math.min(...out.map((h) => f.round.radiusAt(h.s)), Infinity);
       if (f.round.inner && smallest < r + slack + 0.3) f.fail = `the Ø${o.tipDia} tip is too large for this Ø${(smallest * 2).toFixed(2)} hole`;
       f.appr = f.round.inner ? Math.min(o.approach, Math.max(slack, (smallest - r) * 0.7)) : o.approach;
-    } else f.appr = o.approach;
+    } else f.appr = f.type === 'slot' ? Math.min(o.approach, Math.max(slack, (f.geometry.width / 2 - r) * 0.7)) : o.approach;
+    if (f.type === 'slot' && f.geometry.width / 2 < r + slack + 0.3) f.fail = `the Ø${o.tipDia} tip is too large for this ${f.geometry.width.toFixed(2)} wide slot`;
     return out;
   };
 
@@ -468,6 +483,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     if (['point', 'curve', 'surface'].includes(f.type)) return hits.length > 0;
     if (f.type === 'line') return hits.length > 1 && dist(hits[0].p, hits[hits.length - 1].p) > 1;
     if (f.type === 'sphere') return hits.length >= 4;
+    if (f.type === 'slot') return hits.length >= 6;
     if (hits.length < 3) return false;
     if (!f.round) return !f.own.length || !collinear(hits);
     const gap = (list) => { const a = list.map((h) => h.a).sort((x, y) => x - y); return Math.max(...a.map((x, i) => (i ? x - a[i - 1] : x + 2 * Math.PI - a[a.length - 1]))); };
@@ -485,7 +501,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     const pool = f.own.length ? ownHits(f) : candidates(f);
     if (f.normal) pool.forEach((h) => { h.n = f.normal; });
     if (f.fail) continue;
-    const natural = f.round ? [g.axis, neg(g.axis)] : f.normal ? [f.normal] : [];
+    const natural = f.type === 'slot' ? [f.geometry.d, neg(f.geometry.d)] : f.round ? [g.axis, neg(g.axis)] : f.normal ? [f.normal] : [];
     let best = null;
     for (const d of dirsFor(natural.filter((n) => dot(n, up) > -0.02))) {
       const hits = choose(f, pool.filter((h) => hitClear(h, d, f.appr)));
@@ -497,7 +513,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     if (!best) {
       const other = [neg(up), ...natural].filter((d) => dot(d, up) <= -0.02).find((d) => enough(f, choose(f, pool.filter((h) => hitClear(h, d, f.appr)))));
       f.fail = other ? `it can only be reached from ${axisName(other) || 'below'}, so it needs another part setup`
-        : f.own.length && !['point', 'curve', 'surface', 'line'].includes(f.type) && (pool.length < 3 || (!f.round && collinear(pool))) ? 'your path needs at least 3 points that are not in one line'
+        : f.own.length && !['point', 'curve', 'surface', 'line', 'slot'].includes(f.type) && (pool.length < 3 || (!f.round && collinear(pool))) ? 'your path needs at least 3 points that are not in one line'
           : !pool.length || (pool.length < 3 && !f.own.length) ? 'its faces are too small for this stylus tip' : 'no collision-free access was found with this stylus';
       continue;
     }
@@ -511,7 +527,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     const g = f.group; const n = f.hits.length;
     f.center = f.hits.reduce((s, h) => add(s, h.p, 1 / n), [0, 0, 0]);
     if (f.type === 'line') { f.kind = 'line'; f.axis = f.geometry.d; f.center = f.geometry.p; } else if (['point', 'curve', 'surface'].includes(f.type)) f.kind = f.type === 'point' ? 'point' : 'points';
-    else if (f.type === 'sphere') { f.kind = 'sphere'; f.center = f.geometry.p; f.dia = f.geometry.r * 2; f.inner = f.geometry.inner; } else if (f.normal) { f.kind = 'plane'; f.axis = f.normal; } else if (f.round) {
+    else if (f.type === 'slot') { f.kind = 'slot'; f.center = f.geometry.p; f.axis = dot(f.geometry.d, f.dir) < 0 ? neg(f.geometry.d) : f.geometry.d; f.inner = true; } else if (f.type === 'sphere') { f.kind = 'sphere'; f.center = f.geometry.p; f.dia = f.geometry.r * 2; f.inner = f.geometry.inner; } else if (f.normal) { f.kind = 'plane'; f.axis = f.normal; } else if (f.round) {
       const lv = [...new Set(f.hits.map((h) => Number(h.s.toFixed(4))))];
       f.kind = lv.length > 1 && !f.asCircle ? g.type : 'circle';
       if (f.kind === 'circle' && !f.asCircle) note('warning', f.name, `it is measured at one height, so the program treats it as a circle. Add a second circle to measure the ${g.type}`);
@@ -526,6 +542,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
         f.angle = (2 * Math.atan(Math.abs(slope)) * 180) / Math.PI; f.dia = undefined;
       }
     }
+    if (f.type === 'slot' && !project.paths.some((p) => p.featureId === f.id)) { const v = cross(f.geometry.d, f.geometry.u); const at = (h) => Math.atan2(dot(sub(h.p, f.center), v), dot(sub(h.p, f.center), f.geometry.u)); f.hits.sort((a, b) => at(a) - at(b)); }
     if (!f.round && !f.own.length) f.hits = nearestOrder(f.hits);
   }
 
@@ -541,20 +558,21 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
     if (byId.has(id)) return done(byId.get(id)) ? byId.get(id) : null;
     const src = featureById(project, id); if (!src?.op) return null;
     const { geometry: g, error } = tryGeometry(project, id); const from = error ? [] : src.from.map(entity);
-    let f = null; const why = error || (from.some((x) => !x) ? 'one of its features is not measured' : from.some((x) => x.kind === 'points') ? 'a curve or free-form surface cannot be used in the program for this' : null);
+    let f = null; const why = error || (IN_DMIS.has(src.op) ? null : `"${OPS[src.op].label}" cannot be written in DMIS, so make this one in the CMM software`) || (from.some((x) => !x) ? 'one of its features is not measured' : from.some((x) => x.kind === 'points') ? 'a curve or free-form surface cannot be used in the program for this' : null);
     if (why) note('error', src.name, `left out because ${why}`);
     else { f = { id, src, name: src.name, op: src.op, params: src.params, from, kind: g.kind, geometry: g, center: g.p, axis: g.d, dia: g.r === undefined ? undefined : 2 * g.r, angle: g.angle, inner: g.inner, datums: datumsOf(id), hits: [] }; built.push(f); }
     byId.set(id, f || { fail: why }); return f;
   };
   project.features.filter((f) => f.op).forEach((f) => entity(f.id));
   if (built.length) note('warning', null, `${built.length} constructed feature(s) are written as DMIS CONST lines. Check them first after the import, because CMM software differs most there`);
-  built.filter((f) => ['offset', 'axis', 'center'].includes(f.op)).forEach((f) => note('warning', f.name, `"${OPS[f.op].label}" has no single standard form in DMIS, so your CMM software may ask you to make this one again`));
-  const chars = []; const x4 = (v) => num(v, 4);
+  built.filter((f) => ['axis', 'center', 'tangent'].includes(f.op)).forEach((f) => note('warning', f.name, `"${OPS[f.op].label}" has no single standard form in DMIS, so your CMM software may ask you to make this one again`));
+  const chars = []; const calcs = []; const x4 = (v) => num(v, 4);
   const datumOf = new Map(Object.entries(project.datums).map(([l, d]) => [l, entity(d.featureId)]));
   for (const c of project.characteristics) {
     const who = charName(c); const bad = checkCharacteristic(project, c);
     const stop = bad.filter((m) => !m.startsWith('the CAD value')); if (stop.length) { note('error', who, `left out: ${stop.join(', ')}`); continue; }
     bad.forEach((m) => note('warning', who, m));
+    if (c.kind === 'formula') { calcs.push(c); note('warning', who, `is a calculated value (${c.expr}). DMIS cannot carry it, so type the formula in the CMM software. It is in the CSV file`); continue; }
     const [from, to] = [c.features, CHARS[c.kind].two ? c.features2 : []].map((l) => l.map(entity));
     if ([...from, ...to].some((f) => !f)) { note('error', who, 'left out because one of its features is not measured'); continue; }
     const push = (fs, body, extra = {}) => chars.push({ id: chars.length, src: c, who, balloon: c.balloon, code: CHARS[c.kind].code, kind: c.kind, features: fs, body, ...extra });
@@ -566,8 +584,10 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
       if (['diameter', 'radius'].includes(c.kind)) {
         if (!f.dia) { note('error', who, `${f.name} has no diameter`); continue; }
         push([f], c.kind === 'radius' ? `TOL/RAD,${shifted(f.dia / 2)}` : `TOL/DIAM,${shifted(f.dia)}`, lim);
-      } else if (c.kind === 'coneangle') push([f], `TOL/ANGL,${shifted(g.angle)}`, lim);
-      else if ('xyz'.includes(c.kind)) push([f], `TOL/CORTOL,${c.kind.toUpperCase()}AXIS,${shifted((f.center || g.p)['xyz'.indexOf(c.kind)])}`, lim);
+      } else if (c.kind === 'width') push([f], `TOL/WIDTH,SHORT,${shifted(g.width)}`, lim);
+      else if (c.kind === 'length') { if (f.kind === 'slot') push([f], `TOL/WIDTH,LONG,${shifted(g.length)}`, lim); else note('error', who, 'left out because DMIS has no plain line length. Use the distance between its end points'); }
+      else if (c.kind === 'coneangle') push([f], `TOL/ANGL,${shifted(g.angle)}`, lim);
+      else if (['x', 'y', 'z'].includes(c.kind)) push([f], `TOL/CORTOL,${c.kind.toUpperCase()}AXIS,${shifted((f.center || g.p)['xyz'.indexOf(c.kind)])}`, lim);
       else {
         const q = to[0];
         if (c.kind === 'angle') { push([f, q], `TOL/ANGLB,${x4(nom)},${x4(-tol[0])},${x4(tol[1])}`, lim); continue; }
@@ -682,7 +702,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
 
   let length = 0; let prev = null; const path = [];
   for (const s of steps) if (s.t === 'goto') { path.push(s.p); if (prev) length += dist(prev, s.p); prev = s.p; }
-  return { options: o, features: order, built, chars, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, feature })),
+  return { options: o, features: order, built, chars, calcs, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, feature })),
     sensors, steps, path, notes, stats: { features: order.length, constructed: built.length, chars: chars.length, points: order.reduce((n, f) => n + f.hits.length, 0), length } };
 }
 const collinear = (hits) => { // true when the points cannot define a plane
@@ -742,6 +762,8 @@ export function toDmis(plan, names, partName) {
     if (f.kind === 'point') { w(`F(${F(f)})=FEAT/POINT,CART,${xyz(f.center)},${ijk(f.hits[0]?.n || f.axis || [0, 0, 1])}`); continue; }
     if (f.kind === 'line') { const g = f.geometry; w(`F(${F(f)})=FEAT/LINE,BND,CART,${xyz(g.a)},${xyz(g.b)},${ijk(g.normal || perp(g.d))}`); continue; }
     if (f.kind === 'sphere') { w(`F(${F(f)})=FEAT/SPHERE,${f.inner ? 'INNER' : 'OUTER'},CART,${xyz(f.center)},${num(f.dia, 4)}`); continue; }
+    if (f.kind === 'slot') { w(`F(${F(f)})=FEAT/CPARLN,INNER,ROUND,CART,${xyz(f.center)},${ijk(f.axis)},${ijk(f.geometry.u)},${num(f.geometry.length, 4)},${num(f.geometry.width, 4)}`); continue; }
+    if (f.kind === 'ellipse') { const g = f.geometry; const c = Math.sqrt(g.r ** 2 - g.r2 ** 2); w(`F(${F(f)})=FEAT/ELLIPS,INNER,CART,${xyz(add(g.p, g.u, c))},${xyz(add(g.p, g.u, -c))},MAJOR,${num(2 * g.r, 4)},${ijk(g.d)}`); continue; }
     if (f.kind === 'plane') w(`F(${F(f)})=FEAT/PLANE,CART,${xyz(f.center)},${ijk(f.axis)}`);
     else if (f.kind === 'points') f.hits.forEach((h, i) => w(`F(${F(f, i)})=FEAT/POINT,CART,${xyz(h.p)},${ijk(h.n)}`));
     else if (f.kind === 'cone') w(`F(${F(f)})=FEAT/CONE,${f.inner ? 'INNER' : 'OUTER'},CART,${xyz(f.center)},${ijk(f.axis)},${num(f.angle, 4)}`);
@@ -757,7 +779,7 @@ export function toDmis(plan, names, partName) {
     else if (s.t === 'begin') {
       index = 0;
       if (s.f.appr !== appr) { appr = s.f.appr; w(`SNSET/APPRCH,${num(appr, 4)}`); w(`SNSET/RETRCT,${num(appr, 4)}`); }
-      if (s.f.kind !== 'points') w(`MEAS/${{ plane: 'PLANE', circle: 'CIRCLE', cylinder: 'CYLNDR', cone: 'CONE', line: 'LINE', sphere: 'SPHERE', point: 'POINT' }[s.f.kind]},F(${F(s.f)}),${s.f.hits.length}`);
+      if (s.f.kind !== 'points') w(`MEAS/${{ plane: 'PLANE', circle: 'CIRCLE', cylinder: 'CYLNDR', cone: 'CONE', line: 'LINE', sphere: 'SPHERE', point: 'POINT', slot: 'CPARLN' }[s.f.kind]},F(${F(s.f)}),${s.f.hits.length}`);
     } else if (s.t === 'hit') {
       if (s.f.kind === 'points') w(`MEAS/POINT,F(${F(s.f, index)}),1`);
       w(`PTMEAS/CART,${xyz(s.h.p)},${ijk(s.h.n)}`);
@@ -770,11 +792,13 @@ export function toDmis(plan, names, partName) {
   }
   if (plan.built.length) w('$$ --- Constructed features');
   for (const f of plan.built) {
-    const a = f.from.map((x) => `FA(${F(x)})`); const type = { point: 'POINT', line: 'LINE', plane: 'PLANE', circle: 'CIRCLE', sphere: 'SPHERE' }[f.kind];
+    const a = f.from.map((x) => `FA(${F(x)})`); const type = { point: 'POINT', line: 'LINE', plane: 'PLANE', circle: 'CIRCLE', sphere: 'SPHERE', cylinder: 'CYLNDR', cone: 'CONE', ellipse: 'ELLIPS' }[f.kind];
+    const lineAt = f.from[0] && ['line', 'cylinder', 'cone'].includes(f.from[0].kind) ? 0 : 1; const planeAt = f.from[0]?.kind === 'plane' ? 0 : 1;
     const how = { intersect: `INTOF,${a.join(',')}`, symmetry: `${{ plane: 'MIDPL', line: 'MIDLI', point: 'MIDPT' }[f.kind]},${a.join(',')}`, project: `PROJCT,${a.join(',')}`,
-      fitline: `BF,${a.join(',')}`, fitcircle: `BF,${a.join(',')}`, fitplane: `BF,${a.join(',')}`, fitsphere: `BF,${a.join(',')}`, parallel: `PARTO,${a[0]},THRU,${a[1]}`, perpendicular: `PERPTO,${a[0]},THRU,${a[1]}`,
-      offset: `OFFSET,${a[0]},${num(f.params?.distance ?? 0, 4)}`, axis: `PROJLI,${a[0]}`, center: `MOVEPT,${a[0]},0,0,0`, coneat: `CONE,DIAM,${num(f.params?.diameter ?? 0, 4)},${a[0]}`, apex: `VERTEX,${a[0]}` }[f.op];
-    if (f.op === 'theoretical') w(`$$ ${F(f)} is a theoretical point from the FEAT line above`); else w(`CONST/${type},F(${F(f)}),${how}`);
+      fitline: `BF,${a.join(',')}`, fitcircle: `BF,${a.join(',')}`, fitplane: `BF,${a.join(',')}`, fitsphere: `BF,${a.join(',')}`, fitcylinder: `BF,${a.join(',')}`, fitcone: `BF,${a.join(',')}`,
+      dropline: `PERPTO,${a[lineAt]},THRU,${a[1 - lineAt]}`, square: `PERPTO,${a[planeAt]},THRU,${a[1 - planeAt]}`, tangent: `TANTO,${a.join(',')}`, conedistance: `CONE,DIST,${num(Number(f.params?.distance ?? 0), 4)},${a[0]}`, parallel: `PARTO,${a[0]},THRU,${a[1]}`, perpendicular: `PERPTO,${a[0]},THRU,${a[1]}`,
+      axis: `PROJLI,${a[0]}`, center: `MOVEPT,${a[0]},0,0,0`, coneat: `CONE,DIAM,${num(f.params?.diameter ?? 0, 4)},${a[0]}`, apex: `VERTEX,${a[0]}` }[f.op];
+    if (!f.from.length) w(`$$ ${F(f)} is theoretical, from the FEAT line above`); else w(`CONST/${type},F(${F(f)}),${how}`);
     plan.datums.filter((d) => d.feature === f).forEach((d) => w(`DATDEF/FA(${F(f)}),DAT(${d.letter})`));
   }
   w('$$ --- Results');
@@ -799,6 +823,7 @@ export function toCsv(plan, names) {
     const f = c.features[0];
     rows.push([names.chars.get(c), c.balloon, c.code, names.features.get(f), names.features.get(c.features[1]), c.nominal, c.lower, c.upper, (c.refs || []).join(' '), c.mod, ...place(f), c.src.text]);
   }
+  for (const c of plan.calcs) rows.push([cleanName(charName(c)), c.balloon, 'CALC', c.expr, '', c.nominal, ...(parseToleranceStrict(c.tolerance) || ['', '']).map((v, i) => (i || v === '' ? v : -v)), ...Array(11).fill(''), c.text]);
   for (const f of [...plan.features, ...plan.built].filter((x) => !plan.chars.some((c) => c.features.includes(x)))) {
     rows.push(['', '', f.datums.length ? 'DATUM' : 'FEATURE', names.features.get(f), '', '', '', '', f.datums.join(' '), '', ...place(f), '']);
   }
