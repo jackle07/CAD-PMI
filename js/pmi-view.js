@@ -17,7 +17,9 @@ function meshGeometry(state) {
   const box = g.boundingBox;
   const tri = new Map((state.triRanges || []).map((r) => [r.fid, r]));
   const at = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+  const nor = g.getAttribute('normal')?.array;
   const cache = new Map();
+  const open = new Map();
   const verts = (id) => {
     if (!cache.has(id)) {
       const all = (state.faceVertexRanges.get(id) || []).flatMap(([s, n]) => Array.from({ length: n }, (_, k) => at(s + k)));
@@ -33,11 +35,32 @@ function meshGeometry(state) {
       if (r && idx) for (let t = r.startTri; t < Math.min(r.endTri, r.startTri + 4000); t++) out.push([at(idx[t * 3]), at(idx[t * 3 + 1]), at(idx[t * 3 + 2])]);
       return out;
     },
+    // Whether a hole or shaft ends towards n on a face that looks that way, so that its end can be seen from there.
+    opens(id, n) {
+      const key = `${id}:${n}`;
+      if (open.has(key) || !nor) return open.get(key) ?? true;
+      const along = (p) => p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+      const own = verts(id);
+      const top = own.reduce((m, p) => (!m || along(p) > along(m) ? p : m), null);
+      let yes = false;
+      const eps = box.min.distanceTo(box.max) * 1e-6;
+      for (let i = 0; top && i < pos.length && !yes; i += 3) {
+        yes = Math.abs(pos[i] - top[0]) < eps && Math.abs(pos[i + 1] - top[1]) < eps && Math.abs(pos[i + 2] - top[2]) < eps && nor[i] * n[0] + nor[i + 1] * n[1] + nor[i + 2] * n[2] > 0.7;
+      }
+      open.set(key, yes);
+      return yes;
+    },
     normal(id) {
       const f = state.pmiFaces[id];
       return f && f.type === 'plane' ? [f.ax, f.ay, f.az] : null;
     },
   };
+}
+
+function toSegment(p, a, b) {
+  const d = [b[0] - a[0], b[1] - a[1]];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1] || 1)));
+  return Math.hypot(p[0] - a[0] - t * d[0], p[1] - a[1] - t * d[1]);
 }
 
 export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, fetchFaces, save, toast, onSelect, flyTo, busy }) {
@@ -51,6 +74,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   let mode = null; // 'place' or 'add' while waiting for a click on a face
   let drag = null;
   let extra = {}; // characteristics without a balloon number
+  let dims = {}; // what each dimension is measured between, by callout key
   const linkOf = (key) => ({ d: state.datums, b: state.links, c: extra })[key[0]][key.slice(1)];
   const group = new THREE.Group();
   scene.add(group);
@@ -139,14 +163,15 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     $('pmi-edit-name').textContent = c.name;
     const sel = $('sel-pmi-view');
     sel.replaceChildren(...allViews(pmi).map((v) => new Option(v.name, v.id, false, v.id === c.view)));
-    $('pmi-hint').textContent = mode ? 'Click a face in the 3D view' : 'Drag the callout to move it';
+    $('pmi-hint').textContent = mode ? 'Click a face in the 3D view' : c.dim ? 'Drag it to slide the dimension line' : 'Drag the callout to move it';
+    for (const id of ['btn-pmi-place', 'btn-pmi-add']) $(id).classList.toggle('hidden', Boolean(c.dim)); // a dimension has no leader
     $('btn-pmi-place').classList.toggle('active', mode === 'place');
     $('btn-pmi-add').classList.toggle('active', mode === 'add');
   }
 
   function layout() {
     if (!geom) { callouts = []; views = []; } else {
-      callouts = buildCallouts({ links: state.links, extra, datums: state.datums, faces: state.pmiFaces, geom, pmi });
+      callouts = buildCallouts({ links: state.links, extra, dims, datums: state.datums, faces: state.pmiFaces, geom, pmi });
       views = pmiViews(callouts, pmi, geom);
     }
     if (active !== 'all' && !views.some((v) => v.id === active)) active = 'all';
@@ -198,7 +223,8 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       const hit = pointOnPlane(e, c.frame, c.depth);
       if (!hit) continue;
       const [x, y] = hit.uv;
-      if (x < c.box[0] || x > c.box[2] || y < c.box[1] || y > c.box[3]) continue;
+      const onLine = () => c.dim && c.lines.slice(c.text.count).some((l) => l.some((q, i) => i && toSegment(hit.uv, l[i - 1], q) < c.grab)); // a dimension can also be taken by its lines
+      if ((x < c.box[0] || x > c.box[2] || y < c.box[1] || y > c.box[3]) && !onLine()) continue;
       if (!best || hit.dist < best.dist) best = { c, uv: hit.uv, dist: hit.dist };
     }
     return best;
@@ -213,7 +239,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     e.stopImmediatePropagation();
     dom.setPointerCapture(e.pointerId);
     controls.enabled = false;
-    drag = { key: hit.c.key, head: hit.c.head, frame: hit.c.frame, depth: hit.c.depth, from: hit.uv, at: hit.c.headAt, moved: false, start: [e.clientX, e.clientY] };
+    drag = { key: hit.c.key, head: hit.c.head, view: hit.c.view, frame: hit.c.frame, depth: hit.c.depth, from: hit.uv, at: hit.c.headAt, moved: false, start: [e.clientX, e.clientY] };
   }, true);
 
   dom.addEventListener('pointermove', (e) => {
@@ -224,6 +250,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       if (!p) return;
       drag.moved = true;
       picked = drag.key;
+      item(drag.head).view ||= drag.view; // the position belongs to this view
       item(drag.head).text = [drag.at[0] + p.uv[0] - drag.from[0], drag.at[1] + p.uv[1] - drag.from[1]];
       layout();
       draw();
@@ -245,6 +272,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       if (![...(link.faces || []), ...(link.faces2 || [])].includes(hit.face)) { toast('That face is not linked to this callout. Click one of its faces.', 'err'); return; }
       const points = mode === 'add' ? [...c.leaders] : [];
       item(c.head).leaders = [...points, hit.point];
+      item(c.head).view ||= c.view;
       item(c.head).text ||= c.headAt;
       mode = null;
       commit();
@@ -315,7 +343,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     refresh,
     setQuiet(on) { quiet = on; draw(); },
     showView(id) { if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
-    setExtra(links) { if (JSON.stringify(links) === JSON.stringify(extra)) return null; extra = links; return refresh(); },
+    setExtra(links, measured = {}) { if (JSON.stringify([links, measured]) === JSON.stringify([extra, dims])) return null; extra = links; dims = measured; return refresh(); },
     select(key) { picked = callouts.some((c) => c.key === key) ? key : null; mode = null; draw(); renderBar(); },
     // What the AP242 export needs, as plain data.
     exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views, extra }),

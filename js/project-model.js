@@ -463,6 +463,25 @@ export function cadValue(project, c, busy = new Set()) {
   if (c.kind === 'angle') return dirOf(a) && dirOf(b) ? angleOf(a, b) : null;
   return null;
 }
+// What a dimension on the model needs to be drawn, in CAD coordinates. ends: { p, d, kind, faces }, dir: the measured direction.
+export function dimensionOf(project, c) {
+  const end = (id) => { const g = id && tryGeometry(project, id).geometry; return g ? { kind: g.kind, p: g.p, d: dirOf(g), faces: rootFaces(project, id), made: Boolean(featureById(project, id).op) } : null; };
+  const a = end(c.features[0]);
+  if (!a) return null;
+  const { frame, error } = tryFrame(project, c);
+  if (error && usesSystem(c)) return null;
+  const axis = (k) => (frame ? frame['xyz'[k]] : [0, 1, 2].map((i) => (i === k ? 1 : 0)));
+  const spot = (p) => ({ kind: 'point', p, d: null, faces: [] });
+  if (['x', 'y', 'z'].includes(c.kind)) return a.p ? { type: 'linear', kind: c.kind, ends: [spot(frame ? frame.o : [0, 0, 0]), a], dir: axis('xyz'.indexOf(c.kind)) } : null;
+  if (c.kind === 'length') { const g = tryGeometry(project, c.features[0]).geometry; return g.kind === 'line' && g.a && g.b ? { type: 'linear', kind: c.kind, ends: [spot(g.a), spot(g.b)], dir: unit(sub(g.b, g.a)) } : null; }
+  const b = end(c.features2[0]);
+  if (!b || !a.p || !b.p) return null;
+  if (c.kind === 'angle') return a.d && b.d ? { type: 'angle', kind: c.kind, ends: [a, b] } : null;
+  if (c.kind !== 'distance') return null;
+  const k = 'XYZ'.indexOf(c.axis);
+  return { type: 'linear', kind: c.kind, ends: [a, b], dir: k >= 0 ? axis(k) : distanceBetween(tryGeometry(project, c.features[0]).geometry, tryGeometry(project, c.features2[0]).geometry, c.axis).dir };
+}
+const drawable = (project, c) => { try { return dimensionOf(project, c); } catch { return null; } };
 export function checkCharacteristic(project, c) { // plain messages; empty when it is complete
   const out = []; const spec = CHARS[c.kind]; const all = [...c.features, ...(spec.two ? c.features2 : [])];
   if (usesSystem(c)) { const { error } = tryFrame(project, c); if (error) out.push(`the coordinate system ${systemOf(project, c).name} is not complete: ${error}`); else if (c.system && c.system !== 'cad' && !systemById(project, c.system)) out.push('its coordinate system no longer exists'); }
@@ -537,7 +556,7 @@ export function resolveProject(project, pathLine = () => []) {
   const systems = (project.systems || []).map((x) => { try { return { id: x.id, name: x.name, active: x.id === project.system, frame: systemFrame(project, x) }; } catch { return null; } }).filter(Boolean);
   return {
     systems,
-    characteristics: project.characteristics.map((c) => ({ id: c.id, kind: c.kind, name: charName(c), complete: !checkCharacteristic(project, c).filter((m) => !m.startsWith('the CAD value')).length, ...toLink(project, c), features: c.features, features2: c.features2 })),
+    characteristics: project.characteristics.map((c) => ({ id: c.id, kind: c.kind, name: charName(c), complete: !checkCharacteristic(project, c).filter((m) => !m.startsWith('the CAD value')).length, ...toLink(project, c), features: c.features, features2: c.features2, dim: drawable(project, c) })),
     datums: Object.fromEntries(Object.entries(project.datums).filter(([, d]) => ok(d.featureId)).map(([l, d]) => [l, { featureId: d.featureId, faces: rootFaces(project, d.featureId) }])),
     features: project.features.filter((f) => ok(f.id)).map((f) => ({ id: f.id, name: f.name, type: f.type, constructed: Boolean(f.op), faces: rootFaces(project, f.id), geometry: geometryOf(project, f.id) })),
     paths: project.paths.map((p) => { const f = featureById(project, p.featureId); return f && { id: p.id, name: p.name, featureId: p.featureId, polyline: pathLine(p, f), closed: ['circle', 'ring', 'latitude'].includes(p.type) ? (p.sweep ?? 360) >= 360 : p.type === 'edge' || Boolean(p.closed) }; }).filter((p) => p && p.polyline.length),
