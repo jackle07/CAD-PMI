@@ -2,7 +2,7 @@
 // Opened files and all work stay in this tab's memory until the user saves a project file.
 import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
 import { convertLinks } from './laptop-links.js';
-import { balloonedPdf, freePlace, parseDimension, readAt } from './balloons.js';
+import { balloonedPdf, freePlace, parseDimension, readAt, textEdge, textMiddle } from './balloons.js';
 import { PdfDrawing } from './pdf-engine.js';
 
 const SAMPLE = 'sample-bracket';
@@ -179,8 +179,9 @@ function placeBalloon({ page, x, y, n }) { // reads the dimension at the clicked
   const size = pdf.pages[page];
   const r = Math.max(13, Math.min(60, read ? read.size * 1.15 : Math.max(size.width, size.height) / 130));
   const seen = pdf.summary().pages[page];
-  const [cx, cy] = freePlace(x, y, r, { words, balloons: seen.balloons, width: size.width, height: size.height });
-  const [ax, ay] = [x, y];
+  const [mx, my] = read ? textMiddle(read) : [x, y];
+  const [cx, cy] = freePlace(mx, my, r, { words, balloons: seen.balloons, width: size.width, height: size.height });
+  const [ax, ay] = read ? textEdge(read, cx, cy) : [x, y];
   setMarks({ ...pdf.marks, mine: [...pdf.marks.mine, { n, page, cx, cy, r, ax, ay, row: parseDimension(read?.text || '') }] });
   save();
   return pdf.summary();

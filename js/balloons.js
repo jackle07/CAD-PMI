@@ -87,11 +87,23 @@ export function readAt(words, x, y) {
   return { text: out.trim(), size: base.w.size, half: Math.max(...middle.map((m) => m[1])) - a, at: [seed.x + seed.u[0] * a, seed.y + seed.u[1] * a], u: seed.u };
 }
 
+export const textMiddle = ({ at, u, size }) => [at[0] + u[1] * size * 0.35, at[1] - u[0] * size * 0.35];
+// Where a line from a balloon to the text should stop, just outside the text.
+export function textEdge(read, x, y) {
+  const [mx, my] = textMiddle(read);
+  const [u, hw, hh] = [read.u, read.half + read.size * 0.2, read.size * 0.6];
+  const a = (x - mx) * u[0] + (y - my) * u[1];
+  const b = (y - my) * u[0] - (x - mx) * u[1];
+  const p = Math.max(-hw, Math.min(hw, a));
+  const q = Math.max(-hh, Math.min(hh, b));
+  return [mx + p * u[0] - q * u[1], my + p * u[1] + q * u[0]];
+}
+
 // A free place for a new balloon near its point.
 export function freePlace(ax, ay, r, page) {
   const { words, balloons, width, height } = page;
   let best = null;
-  for (const k of [2.6, 3.6, 4.8]) {
+  for (const k of [1.9, 2.6, 3.6, 4.8]) {
     for (let i = 0; i < 12; i++) {
       const t = (-60 - i * 30) * (Math.PI / 180);
       const [x, y] = [ax + k * r * Math.cos(t), ay + k * r * Math.sin(t)];
