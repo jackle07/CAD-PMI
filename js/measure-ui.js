@@ -5,7 +5,7 @@ import { DEFAULTS, assignNames, baseKey, buildPlan, charKey, featureKey, feature
 
 const MESH_TOL = { draft: 1, medium: 0.3, high: 0.1 };
 const TOOLS = {
-  circle: ['Circle', 'Click a cylinder or cone at the height you want.'],
+  circle: ['Circle', 'Click a colored cylinder or cone at the height you want.'],
   curve: ['Curve', 'Click points along the curve on a plane, then press Finish.'],
   ring: ['Circle on plane', 'Click the centre on the plane, then a second point for the radius.'],
   points: ['Points', 'Click each point on any surface, then press Finish.'],
@@ -16,7 +16,7 @@ const SETTINGS = [
   ['planePoints', 'Auto points: plane'], ['circlePoints', 'Auto points: circle'], ['levels', 'Auto circles: cylinder'],
 ];
 
-export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, quality }) {
+export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality }) {
   const root = document.getElementById('tab-paths');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   let store = null; let storeId = null;   // { paths, names, options } for the open model
@@ -95,8 +95,16 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (path.type === 'curve') draw(into, path.pts, color, { dots: false, closed: path.closed });
     draw(into, pathPoints(path, group, shape.round).map((h) => h.p), color, { line: false });
   }
+  let lit = '';
+  function highlight(ids) { // colored faces are the ones a path can be drawn on
+    const key = ids.join(',');
+    if (key === lit && ids.every((f) => state.coaxHighlight.has(f))) return;
+    lit = key; state.coaxHighlight = new Set(ids); repaintAllFaces();
+  }
   function redraw(groups) {
     clear(layer); clear(moves);
+    if (root.classList.contains('active')) highlight(groups.flatMap((c) => c.group.faces));
+    else if (lit) { lit = ''; state.coaxHighlight.clear(); repaintAllFaces(); }
     if (!root.classList.contains('active')) return;
     if (plan && showMoves) {
       draw(moves, plan.path, 0xf59e0b, { dots: false });
@@ -142,7 +150,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (!tool || !root.classList.contains('active')) return false;
     const hit = pick(e); if (!hit) return true;
     const own = ownerOf(hit.fid);
-    if (!own) { toast('This face is not linked to the chosen balloon. Link it in the Callout tab first.', 'err'); return true; }
+    if (!own) { toast('Click one of the colored faces. Those are linked to this balloon.', 'err'); return true; }
     if (!suits(tool, own.group)) { toast(tool === 'circle' ? 'Circles go on a cylinder or cone' : 'This path goes on a plane', 'err'); return true; }
     if (tool === 'circle') { addPath(own.base, circleAt(own.group, hit.p)); clear(ghost); changed(); return true; }
     if (draft && draft.base !== own.base) { toast('Finish this path before you move to another feature', 'err'); return true; }
@@ -216,7 +224,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const same = current.filter((x) => x !== c && !x.label && x.group.type === c.group.type && Math.abs((x.group.dia || 0) - (c.group.dia || 0)) < 0.05);
     const copy = !c.label && round && list.some((p) => p.type === 'circle') && same.length;
     return `<div class="mp-feature"><div class="field-row space-between"><span class="list-card-title">${esc(c.label ? `${c.label}: ` : '')}${TYPE_LABEL[c.group.type]}${size}</span>
-      <button class="btn btn-xs" data-zoom="${i}">Show</button></div>
+      <span class="field-row">${round ? `<button class="btn btn-xs" data-add="${i}">+ Circle</button>` : ''}<button class="btn btn-xs" data-zoom="${i}">Show</button></span></div>
       ${list.length ? list.map((p, k) => pathRow(c, p, k)).join('') : '<div class="muted-xs">No path drawn, so points are placed automatically</div>'}
       ${copy ? `<button class="btn btn-xs mt-sm" data-copy="${i}">Copy circles to the other ${same.length}</button>` : ''}</div>`;
   }
@@ -278,7 +286,12 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const d = b.dataset;
     if (d.tool) { const next = tool === d.tool ? null : d.tool; stop(); tool = next; render(); }
     else if (d.act === 'del') { store.paths[d.base].splice(Number(d.i), 1); if (!store.paths[d.base].length) delete store.paths[d.base]; changed(); }
-    else if (d.zoom) zoomToFaces(current[d.zoom].group.faces);
+    else if (d.add) {
+      const c = current[d.add]; const { round } = shapeOf(c.group); const old = (store.paths[c.base] || []).filter((p) => p.type === 'circle').length;
+      const part = [0.5, 0.2, 0.8, 0.35, 0.65][old % 5]; // spread along the height, then edit the number
+      addPath(c.base, { type: 'circle', s: round.lo + Math.round((round.hi - round.lo) * part * 10) / 10, start: 0, sweep: 360, count: options().circlePoints });
+      changed();
+    } else if (d.zoom) zoomToFaces(current[d.zoom].group.faces);
     else if (d.copy) {
       const from = current[d.copy]; const a = shapeOf(from.group).round; const circles = store.paths[from.base].filter((p) => p.type === 'circle');
       for (const c of current) {

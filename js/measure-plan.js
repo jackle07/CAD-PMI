@@ -506,7 +506,7 @@ export async function buildPlan({ mesh, faces, links, datums, paths = {}, option
     f.dir = best.d; f.gap = best.gap; f.hits = best.hits;
     if (f.own.length && best.hits.length < pool.length) note('warning', f.balloon, `${pool.length - best.hits.length} point(s) of your path cannot be reached without a collision and are left out`);
     finishFeature(f);
-    if (f.hits.some((h) => dot(h.n, up) < -0.5)) note('warning', f.balloon, 'this feature is touched from below, so the part needs free space underneath');
+    if (f.normal && dot(f.normal, up) < -0.5) note('warning', f.balloon, 'this feature is touched from below, so the part needs free space underneath');
   }
 
   function finishFeature(f) {

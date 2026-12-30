@@ -7,7 +7,7 @@ Everything runs in the browser. Files you open are not uploaded, and links are s
 ## Measuring paths for a CMM
 
 1. Link a balloon to its faces in the Callout tab, then open the Paths tab.
-2. Draw on the model: circles on cylinders and cones, curves or circles on planes, and points on any surface. A feature without a path gets automatic points.
+2. Draw on the model: circles on cylinders and cones, curves or circles on planes, and points on any surface. The faces you can draw on are colored. A feature without a path gets automatic points.
 3. Press Build measuring program. Points and moves are checked against the part, then features and characteristics are named after the balloon. You can change every name.
 4. Download the program as DMIS, or the names and limits as CSV.
 

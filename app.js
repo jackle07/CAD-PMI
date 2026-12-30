@@ -1446,7 +1446,7 @@ $('btn-export-ap242').addEventListener('click', async () => {
 
 // ------------------------------------------------------------------ Measuring paths
 const measureUi = initMeasureUi({
-  state, scene, camera, renderer, apiJson, toast, zoomToFaces, quality: () => $('sel-quality').value,
+  state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality: () => $('sel-quality').value,
 });
 
 // ------------------------------------------------------------------ Boot

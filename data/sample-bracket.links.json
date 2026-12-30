@@ -1,0 +1,158 @@
+{
+ "links": {
+  "3": {
+   "balloon": 3,
+   "callout": "distance",
+   "dim_type": "linear",
+   "nominal": "16",
+   "tolerance": "\u00b10.2",
+   "text_on_drawing": "Plate thickness 16\u00b10.2",
+   "faces": [
+    3
+   ],
+   "faces2": [
+    5
+   ],
+   "reviewed": true,
+   "verdict": ""
+  },
+  "4": {
+   "balloon": 4,
+   "callout": "size",
+   "dim_type": "diameter",
+   "nominal": "9",
+   "tolerance": "+0.2/-0",
+   "text_on_drawing": "4x mounting holes \u00d89 +0.2/-0",
+   "faces": [
+    7,
+    8,
+    9,
+    11
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": ""
+  },
+  "5": {
+   "balloon": 5,
+   "callout": "gdt",
+   "dim_type": "diameter",
+   "nominal": "",
+   "tolerance": "\u00d80.3 (M)",
+   "text_on_drawing": "Mounting holes position \u00d80.3 (M) A B C",
+   "faces": [
+    7,
+    8,
+    9,
+    11
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": "",
+   "gdt": {
+    "kind": "position",
+    "value": "0.3",
+    "dia": true,
+    "mod": "M",
+    "refs": [
+     "A",
+     "B",
+     "C"
+    ]
+   }
+  },
+  "6": {
+   "balloon": 6,
+   "callout": "size",
+   "dim_type": "diameter",
+   "nominal": "30",
+   "tolerance": "+0.05/-0",
+   "text_on_drawing": "Counterbore \u00d830 +0.05/-0",
+   "faces": [
+    15
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": ""
+  },
+  "8": {
+   "balloon": 8,
+   "callout": "size",
+   "dim_type": "diameter",
+   "nominal": "50",
+   "tolerance": "\u00b10.3",
+   "text_on_drawing": "Boss \u00d850\u00b10.3",
+   "faces": [
+    10
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": ""
+  },
+  "9": {
+   "balloon": 9,
+   "callout": "gdt",
+   "dim_type": "diameter",
+   "nominal": "",
+   "tolerance": "0.1",
+   "text_on_drawing": "Base face flatness 0.1",
+   "faces": [
+    5
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": "",
+   "gdt": {
+    "kind": "flatness",
+    "value": "0.1",
+    "dia": false,
+    "mod": null,
+    "refs": []
+   }
+  },
+  "10": {
+   "balloon": 10,
+   "callout": "gdt",
+   "dim_type": "diameter",
+   "nominal": "",
+   "tolerance": "\u00d80.05",
+   "text_on_drawing": "Counterbore perpendicularity \u00d80.05 A",
+   "faces": [
+    15
+   ],
+   "faces2": [],
+   "reviewed": true,
+   "verdict": "",
+   "gdt": {
+    "kind": "perpendicularity",
+    "value": "0.05",
+    "dia": true,
+    "mod": null,
+    "refs": [
+     "A"
+    ]
+   }
+  }
+ },
+ "datums": {
+  "A": {
+   "faces": [
+    5
+   ]
+  },
+  "B": {
+   "faces": [
+    15
+   ]
+  },
+  "C": {
+   "faces": [
+    4
+   ]
+  }
+ },
+ "meta": {
+  "step_file": "sample-bracket.stp",
+  "pdf_file": "sample-bracket.pdf"
+ }
+}
