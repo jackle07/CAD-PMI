@@ -32,13 +32,13 @@ export function showMenu(x, y, items) {
 }
 
 // Resolves to true when the user agrees.
-export function ask(title, lines, yes, no = 'Cancel') {
+export function ask(title, lines, yes, no = 'Cancel', look = 'btn-danger') {
   return new Promise((ok) => {
     const back = document.createElement('div'); back.className = 'modal-backdrop'; const box = document.createElement('div'); box.className = 'modal modal-small'; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-label', title);
     const head = Object.assign(document.createElement('div'), { className: 'modal-header' }); head.append(Object.assign(document.createElement('h3'), { textContent: title })); const body = Object.assign(document.createElement('div'), { className: 'modal-body' });
     for (const l of lines) body.append(Object.assign(document.createElement('p'), { textContent: l })); const row = Object.assign(document.createElement('div'), { className: 'field-row unsaved-actions' });
     const done = (v) => { back.remove(); window.removeEventListener('keydown', key, true); ok(v); }; const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
-    const b1 = Object.assign(document.createElement('button'), { className: 'btn', textContent: no, type: 'button' }); const b2 = Object.assign(document.createElement('button'), { className: 'btn btn-danger', textContent: yes, type: 'button' });
+    const b1 = Object.assign(document.createElement('button'), { className: 'btn', textContent: no, type: 'button' }); const b2 = Object.assign(document.createElement('button'), { className: `btn ${look}`, textContent: yes, type: 'button' });
     b1.onclick = () => done(false); b2.onclick = () => done(true); row.append(b1, b2); body.append(row); box.append(head, body); back.append(box); document.body.append(back); window.addEventListener('keydown', key, true); b1.focus();
   });
 }
