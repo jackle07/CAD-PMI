@@ -464,3 +464,4 @@ body.arranging { user-select: none; } body.arranging .pane > :not(.pane-header):
 .balloon-cover { position: absolute; border-radius: 50%; background: #fff; transform: translate(-50%, -50%); pointer-events: none; }
 .balloon-hit { cursor: move; touch-action: none; }
 .select-xs { width: auto; padding: 2px 4px; font-size: 11px; }
+.btn-set { display: inline-flex; gap: 4px; }
