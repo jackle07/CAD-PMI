@@ -953,7 +953,7 @@ async function balloonMenu(n, x, y) {
     linked && { label: 'Show on the CAD', run: () => { selectBalloon(n, false, true); pmiView.showView('all'); pmiView.select(`b${n}`); } },
     state.model && { label: 'Link to a feature', sub: [{ label: 'Click it on the CAD', run: () => pick(null) }, list.length && '-', ...list.slice(0, 40).map((f) => ({ label: f.name, checked: Boolean(c?.features.includes(f.id)), run: () => pick(f.id) }))] },
     { label: 'Edit value', run: async () => {
-      if (c) { await measureUi.select(n); focusOn(document.querySelector('#tab-chars [data-k=nominal]')); return; }
+      if (c) { await measureUi.select(n, true); focusOn(document.querySelector('#tab-chars [data-k=nominal]')); return; }
       if (!markOf(n)) { takeOver(state.pdf.pages[state.pdfPage].balloons.find((b) => b.n === n)); await sendMarks(state.pdf.marks); }
       focusOn($('inp-balloon-text'));
     } },

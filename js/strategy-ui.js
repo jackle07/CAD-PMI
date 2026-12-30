@@ -163,11 +163,10 @@ export function createStrategy(ctx) {
   }
   function listHtml(query) { // every measured feature with a word on how it is measured
     const all = P().features.filter((f) => !f.op); const none = bare(); const l = all.filter((f) => f.name.toLowerCase().includes(query.toLowerCase()));
-    return `<div class="label">Measuring strategy</div><div class="muted-xs">Click a feature on the model or in this list to decide where it is measured.</div>${newFace ? `<div class="mp-bar">This face is not a feature yet. ${button('st-make', 'Make it one', '', 'btn-primary')}</div>` : ''}
+    return `<div class="label">Measuring strategy</div><div class="muted-xs">Click a feature to decide where it is measured.</div>${newFace ? `<div class="mp-bar">This face is not a feature yet. ${button('st-make', 'Make it one', '', 'btn-primary')}</div>` : ''}
       ${none.length ? `<div class="mp-tools">${button('st-suggestall', `Suggest paths for the ${none.length} without one`)}</div>` : ''}
       ${all.length > 8 ? `<input class="input input-xs" id="st-find" placeholder="Find" value="${esc(query)}" />` : ''}
-      <div class="st-list">${l.slice(0, 200).map((f) => { const n = ctx.pathsOf(f.id).length; return `<div class="mp-row" data-act="st-feature" data-id="${f.id}"><span class="mp-icon">${ctx.icon(f.type)}</span><span class="mp-grow">${esc(f.name)}</span><span class="muted-xs">${n ? `${n} path${n > 1 ? 's' : ''}` : ['point', 'curve'].includes(f.type) ? 'where clicked' : '<span class="st-none">no path</span>'}</span></div>`; }).join('') || '<div class="muted-xs">No features yet. Make them in the Features tab.</div>'}${l.length > 200 ? `<div class="muted-xs">${l.length - 200} more. Use Find.</div>` : ''}</div>
-      <label class="mp-field"><span>Order of the features</span><select class="select" data-opt="order"><option value="auto">Shortest way</option><option value="list" ${P().options.order === 'list' ? 'selected' : ''}>As in the Features list</option></select></label>`;
+      <div class="st-list">${l.slice(0, 200).map((f) => { const n = ctx.pathsOf(f.id).length; return `<div class="mp-row" data-act="st-feature" data-id="${f.id}"><span class="mp-icon">${ctx.icon(f.type)}</span><span class="mp-grow">${esc(f.name)}</span><span class="muted-xs">${n ? `${n} path${n > 1 ? 's' : ''}` : ['point', 'curve'].includes(f.type) ? 'where clicked' : '<span class="st-none">no path</span>'}</span></div>`; }).join('') || '<div class="muted-xs">No features yet. Make them in the Features tab.</div>'}${l.length > 200 ? `<div class="muted-xs">${l.length - 200} more. Use Find.</div>` : ''}</div>`;
   }
 
   const bare = () => P().features.filter((f) => !f.op && !['point', 'curve'].includes(f.type) && !ctx.pathsOf(f.id).length);

@@ -1,6 +1,7 @@
 // Coordinate systems: the user names a primary, secondary and tertiary datum and puts the zero where they want it.
 // Works for studio-ui.js, which owns the project and passes in what is needed (ctx). The arithmetic is in project-model.js.
 import * as THREE from 'three';
+import { showMenu } from './context-menu.js';
 import { SYSTEM_DIR, SYSTEM_ZERO, add, cadValue, construct, dirToFrame, dot, featureById, len, newId, sub, systemById, systemFrame, systemFrom, toFrame, tryFrame, tryGeometry, unit } from './project-model.js';
 
 const AXES = ['+X', '-X', '+Y', '-Y', '+Z', '-Z']; const ROLE = ['Primary', 'Secondary', 'Tertiary']; const COLOR = [0xf87171, 0x4ade80, 0x60a5fa]; const CSS = ['#f87171', '#4ade80', '#60a5fa'];
@@ -54,9 +55,14 @@ export function createSystems(ctx) {
   const list = (kinds, value, none) => { const p = P(); const letter = Object.fromEntries(Object.entries(p.datums).map(([l, d]) => [d.featureId, l])); const l = p.features.filter((f) => f.id === value || kinds.includes(geo(f.id)?.kind)).sort((a, b) => (letter[a.id] || 'Z').localeCompare(letter[b.id] || 'Z')); return `<option value="">${none}</option>${l.slice(0, 600).map((f) => `<option value="${f.id}" ${f.id === value ? 'selected' : ''}>${letter[f.id] ? `Datum ${letter[f.id]}: ` : ''}${esc(f.name)}</option>`).join('')}`; };
   const pickButton = (k) => button('sys-pick', slot === k ? 'Click it...' : 'Pick', `data-slot="${k}" title="Then click it on the model"`, slot === k ? 'btn-primary' : '');
   function html() {
-    const p = P(); const systems = p.systems || []; const s = cur(); const letters = Object.keys(p.datums).sort();
-    return `<div class="label">Coordinate system</div><div class="field-row"><select class="select" data-sys="active" aria-label="Coordinate system in use"><option value="">CAD system</option>${systems.map((x) => `<option value="${x.id}" ${x.id === p.system ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${p.system && editing !== p.system ? button('sys-edit', 'Edit', `data-id="${p.system}"`) : ''}${button('sys-new', '+ New')}</div>
-      ${letters.length && !systems.length ? `<div class="mp-tools">${button('sys-datums', `Make it from datum ${letters.slice(0, 3).join(', ')}`)}</div>` : ''}${s ? editor(s) : ''}`;
+    const p = P(); const s = cur(); const used = systemById(p, p.system);
+    return `<div class="sys-line"><span>Coordinate system</span>${button('sys-menu', `${esc(used ? used.name : 'CAD system')} ▾`)}</div>${s ? editor(s) : ''}`;
+  }
+  function choose(id) { const x = systemById(P(), id); const { error } = x ? frameOf(x) : {}; if (error) toast(`This system is not complete: ${error}`, 'err'); follow(() => { P().system = x ? x.id : null; }); }
+  function openMenu() {
+    const p = P(); const b = document.querySelector('[data-act="sys-menu"]').getBoundingClientRect(); const letters = Object.keys(p.datums).sort().slice(0, 3); const used = systemById(p, p.system);
+    showMenu(b.left, b.bottom + 2, [{ label: 'CAD system', checked: !used, run: () => choose(null) }, ...(p.systems || []).map((x) => ({ label: x.name, checked: x === used, run: () => choose(x.id) })), '-',
+      used && { label: `Edit ${used.name}`, icon: '✎', run: () => act['sys-edit']({ id: used.id }) }, { label: 'New coordinate system', icon: '+', run: () => act['sys-new']() }, letters.length && { label: `New from datum ${letters.join(', ')}`, run: () => act['sys-datums']() }]);
   }
   function editor(s) {
     const { frame, error } = frameOf(s); const has = s.refs?.some(Boolean); const refs = s.refs || ['', '', ''];
@@ -71,13 +77,12 @@ export function createSystems(ctx) {
         ${frame ? `<div class="muted-xs">Zero is at CAD ${frame.o.map(n3).join(', ')}.${s.planar.featureId ? '' : ' Without a second direction, X and Y stay as in the CAD.'}</div>` : ''}`}</div>`;
   }
   const act = {
-    'sys-new': () => create(), 'sys-datums': () => create(Object.keys(P().datums).sort().slice(0, 3).map((l) => P().datums[l].featureId)), 'sys-edit': (d) => { const s = systemById(P(), d.id); s.refs ||= [s.spatial.featureId, s.planar.featureId, ''].map((x) => x || ''); editing = d.id; slot = null; ctx.render(); }, 'sys-done': () => { editing = null; slot = null; ctx.render(); },
+    'sys-menu': openMenu, 'sys-new': () => create(), 'sys-datums': () => create(Object.keys(P().datums).sort().slice(0, 3).map((l) => P().datums[l].featureId)), 'sys-edit': (d) => { const s = systemById(P(), d.id); s.refs ||= [s.spatial.featureId, s.planar.featureId, ''].map((x) => x || ''); editing = d.id; slot = null; ctx.render(); }, 'sys-done': () => { editing = null; slot = null; ctx.render(); },
     'sys-pick': (d) => { slot = slot === d.slot ? null : d.slot; ctx.stopTool(); ctx.render(); },
     'sys-del': () => { const s = cur(); const own = P().characteristics.filter((c) => c.system === s.id); if (own.length) { toast(`${own.length} characteristic(s) are reported in it`, 'err'); return; } editing = null; slot = null; follow(() => { P().systems = P().systems.filter((x) => x !== s); if (P().system === s.id) P().system = null; }); },
   };
   function edited(el) {
     const k = el.dataset.sys; if (!k) return false; const s = cur(); const v = Number(el.value); const num = el.value !== '' && Number.isFinite(v);
-    if (k === 'active') { const x = systemById(P(), el.value); const { error } = x ? frameOf(x) : {}; if (error) toast(`This system is not complete: ${error}`, 'err'); follow(() => { P().system = x ? x.id : null; }); return true; }
     if (!s) return true;
     if (k === 'line') { follow(() => { s.line = el.checked; tryBuild(s); }); return true; }
     if (k === 'name') { const t = el.value.trim(); if (t && !P().systems.some((x) => x !== s && x.name === t)) s.name = t; ctx.changed(); } else if (k.startsWith('ref')) setRef(Number(k[3]), el.value);
@@ -115,5 +120,5 @@ export function createSystems(ctx) {
     if (['plane', 'cylinder', 'circle', 'sphere', 'line'].includes(g.kind)) more.push([{ plane: 'Flatness', cylinder: 'Cylindricity', line: 'Straightness' }[g.kind] || 'Roundness', '0.000 mm']);
     return `<div class="nominals"><div class="label">Nominal values <span class="muted-xs">in ${esc(s ? s.name : 'the CAD system')}</span></div>${error ? `<div class="mp-warn">The system is not complete: ${esc(error)}. These are CAD values.</div>` : ''}<table><tr><td></td>${['X', 'Y', 'Z'].map((k, i) => `<th style="color:${CSS[i]}">${k}</th>`).join('')}</tr>${place.join('')}${dirs}</table><table>${more.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join('')}</table></div>`;
   }
-  return { html, act, edited, redraw, nominals, create, picked, slot: () => (cur() ? slot : null), cancel: () => { slot = null; }, active: () => (P()?.system ? systemById(P(), P().system) : null), reset: () => { editing = null; slot = null; ctx.clear(layer); } };
+  return { html, act, edited, redraw, nominals, create, picked, slot: () => (cur() ? slot : null), cancel: () => { slot = null; }, close: () => { editing = null; slot = null; }, active: () => (P()?.system ? systemById(P(), P().system) : null), reset: () => { editing = null; slot = null; ctx.clear(layer); } };
 }
