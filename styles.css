@@ -415,7 +415,6 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .btn-icon { padding: 6px 10px; font-size: 15px; line-height: 1; } .btn:disabled { opacity: .4; cursor: default; }
 
 /* The user's own balloons */
-.pdf-viewport.placing, .pdf-viewport.placing .balloon-hit { cursor: crosshair; }
 .balloon-hit.own { background: #fff; border: 2px solid var(--balloon, #c71414); color: var(--balloon, #c71414); font: 700 14px/1 Arial, sans-serif; display: flex; align-items: center; justify-content: center; box-sizing: border-box; z-index: 1; cursor: move; touch-action: none; }
 .balloon-hit.own.linked-reviewed, .balloon-hit.own.linked-unreviewed { background: #fff; border-width: 2px; }
 .balloon-hit.own.selected { background: #fff; border-width: 2px; box-shadow: 0 0 0 4px rgba(59,130,246,.55); }
@@ -464,5 +463,4 @@ body.arranging { user-select: none; } body.arranging .pane > :not(.pane-header):
 .new-row { margin-bottom: 8px; } .new-row .btn { flex: 1; justify-content: center; } .new-box { margin-bottom: 10px; } .new-items { margin: 6px 0; font-size: 12px; max-height: 150px; overflow: auto; }
 .balloon-cover { position: absolute; border-radius: 50%; background: #fff; transform: translate(-50%, -50%); pointer-events: none; }
 .balloon-hit { cursor: move; touch-action: none; }
-.pdf-viewport.placing .balloon-hit { cursor: move; }
 .select-xs { width: auto; padding: 2px 4px; font-size: 11px; }

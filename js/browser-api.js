@@ -2,7 +2,7 @@
 // Opened files and all work stay in this tab's memory until the user saves a project file.
 import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
 import { convertLinks } from './laptop-links.js';
-import { BALLOON_COLORS, balloonedPdf, freePlace, parseDimension, readAt, textEdge, textMiddle } from './balloons.js';
+import { BALLOON_COLORS, balloonSize, balloonedPdf, freePlace, parseDimension, readAt, textEdge, textMiddle } from './balloons.js';
 import { PdfDrawing } from './pdf-engine.js';
 
 const SAMPLE = 'sample-bracket';
@@ -152,7 +152,7 @@ async function loadPdf({ path, csv_path: csvPath, scale }) {
   S.pdf = pdf;
   entry.key ||= `drawing#${nextId++}`;
   S.pdfEntry = entry;
-  if (entry.marks) pdf.marks = { covers: [], ...entry.marks };
+  if (entry.marks) pdf.marks = sameSize({ covers: [], ...entry.marks }, pdf);
   if (!entry.sample && S.model?.entry.sample) Object.assign(S, { model: null, links: {}, datums: {}, pmi: {}, lastExport: null });
   if (entry.prefill) S.prefill = entry.prefill;
   else if (csvPath) S.prefill = S.csvs.get(csvPath) || {};
@@ -167,9 +167,13 @@ function keepUpload(body, kind) {
 }
 // ---------------------------------------------------------------- the user's own balloons on the drawing
 const needPdf = () => S.pdf || fail(400, 'Open a drawing first');
+function sameSize(marks, pdf) {
+  const size = balloonSize(marks, pdf.pages);
+  return size ? { ...marks, size, mine: marks.mine.map((b) => ({ ...b, r: size })) } : marks;
+}
 function setMarks(marks) {
   const list = (Array.isArray(marks?.mine) ? marks.mine : []).filter((b) => b.n > 0 && S.pdf.pages[b.page]);
-  S.pdf.marks = { mine: list, removed: marks?.removed || [], covers: (marks?.covers || []).filter((c) => S.pdf.pages[c.page]), color: BALLOON_COLORS.some(([, c]) => c === marks?.color) ? marks.color : BALLOON_COLORS[0][1] };
+  S.pdf.marks = sameSize({ size: marks?.size, mine: list, removed: marks?.removed || [], covers: (marks?.covers || []).filter((c) => S.pdf.pages[c.page]), color: BALLOON_COLORS.some(([, c]) => c === marks?.color) ? marks.color : BALLOON_COLORS[0][1] }, S.pdf);
   S.pdfEntry.marks = S.pdf.marks;
 }
 function placeBalloon({ page, x, y, n }) { // reads the dimension at the clicked point and puts a balloon next to it
@@ -177,7 +181,7 @@ function placeBalloon({ page, x, y, n }) { // reads the dimension at the clicked
   const words = pdf.words[page];
   const read = readAt(words, x, y);
   const size = pdf.pages[page];
-  const r = Math.max(13, Math.min(60, read ? read.size * 1.15 : Math.max(size.width, size.height) / 130));
+  const r = balloonSize(pdf.marks, pdf.pages) || Math.max(13, Math.min(60, read ? read.size * 1.15 : Math.max(size.width, size.height) / 130));
   const seen = pdf.summary().pages[page];
   const [mx, my] = read ? textMiddle(read) : [x, y];
   const [cx, cy] = freePlace(mx, my, r, { words, balloons: seen.balloons, width: size.width, height: size.height });

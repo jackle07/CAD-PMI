@@ -5,6 +5,14 @@ import { GDT_WORDS } from './project-core.js';
 
 export const BALLOON_COLORS = [['Red', '#c71414'], ['Blue', '#1552c9'], ['Green', '#0b7a3b'], ['Orange', '#c75a00'], ['Purple', '#7a1fb8'], ['Magenta', '#c2127e'], ['Black', '#111111']];
 
+// All balloons have one size: the chosen one, or else the usual size of those already there.
+export function balloonSize(marks, pages) {
+  if (marks.size > 0) return Math.max(5, Math.min(90, marks.size));
+  const middle = (list) => list.map((b) => b.r).sort((a, b) => a - b)[Math.floor(list.length / 2)];
+  return middle(marks.mine) || middle(pages.flatMap((p) => p.balloons.filter((b) => b.circled))) || 0;
+}
+export const numberSize = (n, r) => r * (n > 999 ? 0.68 : n > 99 ? 0.88 : 1.1);
+
 const SYMBOL_KIND = { '⌖': 'position', '⏥': 'flatness', '⏤': 'straightness', '⌭': 'cylindricity', '⊥': 'perpendicularity', '⟂': 'perpendicularity', '∥': 'parallelism', '⫽': 'parallelism', '∠': 'angularity',
   '⌒': 'line profile', '⌓': 'surface profile', '◎': 'concentricity', '⌯': 'symmetry', '↗': 'circular runout', '⌰': 'total runout', '○': 'circularity' };
 
@@ -143,7 +151,7 @@ export async function balloonedPdf(bytes, { mine: balloons, covers, color: hex }
     const u = [(e[0] - c[0]) / r, (e[1] - c[1]) / r]; // to the right as the page is read, also on turned pages
     page.drawEllipse({ x: c[0], y: c[1], xScale: r, yScale: r, borderWidth: r * 0.11, borderColor: color, color: rgb(1, 1, 1) });
     const s = String(b.n);
-    const size = r * (s.length > 2 ? 0.85 : 1.1);
+    const size = numberSize(b.n, r);
     const w = font.widthOfTextAtSize(s, size) / 2;
     const h = size * 0.36;
     page.drawText(s, { x: c[0] - u[0] * w + u[1] * h, y: c[1] - u[1] * w - u[0] * h, size, font, color, rotate: degrees((Math.atan2(u[1], u[0]) * 180) / Math.PI) });
