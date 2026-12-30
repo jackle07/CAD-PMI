@@ -23,7 +23,7 @@ export function circleOf(pts) {
 const corners = (g, half) => { const u = perp(g.d); const v = cross(g.d, u); return [[1, 1], [1, -1], [-1, -1], [-1, 1], [1, 1]].map(([a, b]) => plus(plus(g.p, u, a * half), v, b * half)); };
 
 // pmi: { lines, next }. data: { features, paths } from resolveProject. scale: file length units per millimetre.
-export function writeFeatures(pmi, { features, paths }, { srep, ctx, scale }) {
+export function writeFeatures(pmi, { features, paths }, { root, ctx, scale }) {
   const add = (s) => { pmi.lines.push(`#${pmi.next} = ${s};`); return `#${pmi.next++}`; };
   let label = "''"; // the feature's name, also on each curve, because programs look for it in different places
   const len = (v) => real(v * scale);
@@ -69,7 +69,7 @@ export function writeFeatures(pmi, { features, paths }, { srep, ctx, scale }) {
   })).filter(Boolean);
   if (featureSets.length + pathSets.length) {
     const rep = add(`GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION('Features and measuring paths',(${[place([0, 0, 0], [0, 0, 1], [1, 0, 0]), ...featureSets, ...pathSets].join(',')}),#${ctx})`);
-    add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',#${srep},${rep})`);
+    add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',#${root},${rep})`);
     if (featureSets.length) add(`PRESENTATION_LAYER_ASSIGNMENT('Features','',(${featureSets.join(',')}))`);
     if (pathSets.length) add(`PRESENTATION_LAYER_ASSIGNMENT('Measuring paths','',(${pathSets.join(',')}))`);
   }

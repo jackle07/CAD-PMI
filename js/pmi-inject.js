@@ -171,8 +171,8 @@ function writeAspect(add, pds, faces, single = 'SHAPE_ASPECT') {
 // Writes datums, dimensions and tolerances as new entities, starting at number `next`.
 // faceOf(i) gives { id, rep } of model face i in the STEP file.
 // dims: what a position, distance or angle is measured between, by callout key (dimensionOf in project-model.js).
-// srep and scale (file length units per millimetre) are needed for the origin of X, Y and Z positions.
-export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ctx, srep, scale = 1, next }) {
+// root (the part's SHAPE_REPRESENTATION) and scale (file length units per millimetre) are needed for the origin of X, Y and Z positions.
+export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ctx, root, scale = 1, next }) {
   const lines = [];
   const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
   const notes = [];
@@ -219,7 +219,7 @@ export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ct
     if (!origins.has(k)) {
       const pt = add(`CARTESIAN_POINT('origin',(${p.map((x) => stepReal(Math.abs(x) < 1e-9 ? 0 : x * scale)).join(',')}))`);
       const rep = add(`CONSTRUCTIVE_GEOMETRY_REPRESENTATION('supplemental geometry',(#${pt}),#${ctx})`);
-      add(`CONSTRUCTIVE_GEOMETRY_REPRESENTATION_RELATIONSHIP('supplemental geometry','',#${srep},#${rep})`);
+      add(`CONSTRUCTIVE_GEOMETRY_REPRESENTATION_RELATIONSHIP('supplemental geometry','',#${root},#${rep})`);
       const sa = add(`DERIVED_SHAPE_ASPECT('origin','',#${pds},.F.)`); // readers look for a point only behind a derived aspect
       add(`SHAPE_ASPECT_DERIVING_RELATIONSHIP('','',#${sa},#${add(`SHAPE_ASPECT('part','',#${pds},.T.)`)})`);
       add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${sa},#${rep},#${pt})`);
@@ -229,7 +229,7 @@ export function writePmi({ links, extra = {}, dims = {}, datums, faceOf, pds, ct
   };
   const dimension = (key, nominal, tolText, entity, aspects, dir = null) => {
     const v = add(`( LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(${stepReal(nominal)}),#${mm}) REPRESENTATION_ITEM('nominal value') )`);
-    finish(key, v, tolText, entity, aspects, (t) => add(`MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t)}),#${mm})`), dir);
+    finish(key, v, tolText, entity, aspects, (t) => add(`LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(${stepReal(t)}),#${mm})`), dir);
   };
   const finish = (key, v, tolText, entity, aspects, limit, dir = null) => {
     const rep = add(`SHAPE_DIMENSION_REPRESENTATION('',(#${v}${dir ? `,#${orientation(dir)}` : ''}),#${ctx})`);

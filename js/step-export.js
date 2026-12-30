@@ -20,14 +20,32 @@ function unitScale(splitter, ctx) {
   return 1;
 }
 
+// The part's own SHAPE_REPRESENTATION. Curves, supplemental geometry and the solid all hang from it. Some programs,
+// such as Open CASCADE, point the product straight at the solid; other CAD systems do not expect more data tied to a
+// solid's representation, so such a file gets the plain representation they write themselves, with the solid under it.
+function partRoot(splitter, { sdr, rep, pds, ctx }, next) {
+  if (/^SHAPE_REPRESENTATION\s*\(/.test(splitter.body(rep))) return { root: rep, next, lines: [], edits: [] };
+  const axis = [...splitter.body(rep).matchAll(/#(\d+)/g)].map((m) => Number(m[1])).find((i) => splitter.body(i).startsWith('AXIS2_PLACEMENT_3D'));
+  const lines = [];
+  const add = (s) => { lines.push(`#${next} = ${s};`); return next++; };
+  const at = axis || add(`AXIS2_PLACEMENT_3D('',#${add("CARTESIAN_POINT('',(0.,0.,0.))")},$,$)`);
+  const root = add(`SHAPE_REPRESENTATION('',(#${at}),#${ctx})`);
+  add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',#${root},#${rep})`);
+  return { root, next, lines, edits: [[sdr, `#${sdr}=SHAPE_DEFINITION_REPRESENTATION(#${pds},#${root});`]] };
+}
+
 // faceIds[i - 1] is the STEP entity of model face i. Without it, faces are numbered in file order.
 export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, report = () => {}) {
   report(40, 'Adding the PMI to your STEP file...');
   const homes = new Map(splitter.shells.flatMap((s) => s.faces.map((f) => [f, s.home])));
   const order = faceIds || splitter.shells.flatMap((s) => s.faces);
   const { pds, ctx } = splitter.shells[0];
-  const pmi = writePmi({ links, extra: shown?.extra, dims: shown?.dims, datums, pds, ctx, srep: splitter.shells[0].home, scale: 1 / unitScale(splitter, ctx), next: splitter.maxId + 1,
+  const part = partRoot(splitter, splitter.shells[0], splitter.maxId + 1);
+  const { root } = part;
+  const pmi = writePmi({ links, extra: shown?.extra, dims: shown?.dims, datums, pds, ctx, root, scale: 1 / unitScale(splitter, ctx), next: part.next,
     faceOf: (i) => { const id = order[i - 1]; return id ? { id, rep: homes.get(id) } : null; } });
+
+  pmi.lines.unshift(...part.lines);
 
   if (shown?.callouts?.length) {
     report(70, 'Adding visible callouts and PMI views...');
@@ -37,7 +55,7 @@ export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, repo
 
   if (shown?.geometry) {
     report(85, 'Adding features and measuring paths...');
-    const { counts, notes } = writeFeatures(pmi, shown.geometry, { srep: splitter.shells[0].home, ctx, scale: 1 / unitScale(splitter, ctx) });
+    const { counts, notes } = writeFeatures(pmi, shown.geometry, { root, ctx, scale: 1 / unitScale(splitter, ctx) });
     Object.assign(pmi.counts, counts);
     pmi.notes.push(...notes);
   }
@@ -46,11 +64,13 @@ export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, repo
   const chunks = [header.replace(/FILE_SCHEMA\s*\([\s\S]*?\)\s*\)\s*;/, SCHEMA)];
   let at = new TextEncoder().encode(header).length;
   if (at !== header.length) { chunks[0] = Uint8Array.from(chunks[0], (c) => c.charCodeAt(0)); at = header.length; } // keep odd characters as they were
+  const edits = [...part.edits];
   if (protocol) {
-    const j = splitter.slot[protocol] - 1;
     const ref = /#(\d+)\s*\)$/.exec(splitter.body(protocol));
-    chunks.push(bytes.subarray(at, splitter.starts[j]),
-      `#${protocol}=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#${ref[1]});`);
+    edits.push([protocol, `#${protocol}=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#${ref[1]});`]);
+  }
+  for (const [j, text] of edits.map(([id, text]) => [splitter.slot[id] - 1, text]).sort((p, q) => splitter.starts[p[0]] - splitter.starts[q[0]])) {
+    chunks.push(bytes.subarray(at, splitter.starts[j]), text);
     at = splitter.ends[j];
   }
   chunks.push(bytes.subarray(at, dataEnd), `${pmi.lines.join('\n')}\n`, bytes.subarray(dataEnd));

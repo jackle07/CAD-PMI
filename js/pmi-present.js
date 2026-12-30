@@ -20,13 +20,11 @@ export function writePresentation(pmi, { callouts, views }, { srep, ctx, scale }
   const font = once("DRAUGHTING_PRE_DEFINED_CURVE_FONT('continuous')");
   const curve = once(`CURVE_STYLE('',${font},POSITIVE_LENGTH_MEASURE(${len(0.25)}),${colour})`);
   const fill = once(`FILL_AREA_STYLE('',(${once(`FILL_AREA_STYLE_COLOUR('',${colour})`)}))`);
-  const surface = once(`SURFACE_STYLE_USAGE(.BOTH.,${once(`SURFACE_SIDE_STYLE('',(${once(`SURFACE_STYLE_FILL_AREA(${fill})`)}))`)})`);
-  const style = add(`PRESENTATION_STYLE_ASSIGNMENT((${curve},${surface}))`);
+  const style = add(`PRESENTATION_STYLE_ASSIGNMENT((${curve}))`);
   const planeStyle = add(`PRESENTATION_STYLE_ASSIGNMENT((${fill}))`);
 
   const ids = new Map();
-  const planes = [];
-  const geomSets = [];
+  const planes = new Map();
   for (const c of callouts) {
     const type = stepText(c.stepType);
     const name = stepText(c.name);
@@ -41,18 +39,20 @@ export function writePresentation(pmi, { callouts, views }, { srep, ctx, scale }
     }
     const at = place(to3d(c.frame, c.depth, [0, 0]), c.frame.n, c.frame.u);
     const set = add(`( GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(${at}) REPRESENTATION_ITEM(${type}) TESSELLATED_GEOMETRIC_SET((${parts.join(',')})) TESSELLATED_ITEM() )`);
-    geomSets.push(set);
     const tao = add(`TESSELLATED_ANNOTATION_OCCURRENCE(${name},(${style}),${set})`);
     const callout = add(`DRAUGHTING_CALLOUT(${name},(${tao}))`);
     ids.set(c.key, callout);
-    planes.push(add(`ANNOTATION_PLANE(${name},(${planeStyle}),${add(`PLANE(${name},${at})`)},(${callout}))`));
+    planes.set(c.key, add(`ANNOTATION_PLANE(${name},(${planeStyle}),${add(`PLANE(${name},${at})`)},(${callout}))`));
   }
   if (!ids.size) return { callouts: 0, views: 0 };
 
-  const model = add(`DRAUGHTING_MODEL('',(${planes.join(',')}),#${ctx})`);
-  // Carries the length unit for the callout coordinates, which are plain numbers in the file.
-  const tess = add(`TESSELLATED_SHAPE_REPRESENTATION('',(${geomSets.join(',')}),#${ctx})`);
-  add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',#${srep},${tess})`);
+  // The model that holds every callout is a TESSELLATED_SHAPE_REPRESENTATION as well, because AP242 allows tessellated
+  // items only there. Views are plain draughting models with the plane and the callout of each item. Both are written
+  // the way the NIST AP242 reference files from commercial CAD systems do.
+  const base = place([0, 0, 0], [0, 0, 1], [1, 0, 0]);
+  const map = add(`REPRESENTATION_MAP(${base},#${srep})`);
+  const all = [add(`MAPPED_ITEM('',${map},${base})`), ...planes.values()].join(',');
+  const model = add(`( DRAUGHTING_MODEL() REPRESENTATION('',(${all}),#${ctx}) SHAPE_REPRESENTATION() TESSELLATED_SHAPE_REPRESENTATION() )`);
   for (const [key, callout] of ids) {
     const s = pmi.written.get(key);
     if (!s) continue;
@@ -60,11 +60,9 @@ export function writePresentation(pmi, { callouts, views }, { srep, ctx, scale }
     add(`DRAUGHTING_MODEL_ITEM_ASSOCIATION('PMI representation to presentation link','',#${s.id},${model},${callout})`);
   }
 
-  const base = place([0, 0, 0], [0, 0, 1], [1, 0, 0]);
-  const map = add(`REPRESENTATION_MAP(${base},#${srep})`);
   let nViews = 0;
   for (const v of views) {
-    const shown = v.items.map((k) => ids.get(k)).filter(Boolean);
+    const shown = v.items.filter((k) => ids.has(k)).flatMap((k) => [planes.get(k), ids.get(k)]);
     const f = frameOf(v);
     const back = Math.max(v.width, v.height) * 1.5;
     const eye = v.target.map((x, i) => x + f.n[i] * back);
@@ -75,7 +73,7 @@ export function writePresentation(pmi, { callouts, views }, { srep, ctx, scale }
     const vol = add(`VIEW_VOLUME(.PARALLEL.,${pt([0, 0, 0])},${len(back)},0.,.F.,0.,.F.,.F.,${box})`);
     const cam = add(`CAMERA_MODEL_D3(${name},${vrs},${vol})`);
     const part = add(`MAPPED_ITEM('',${map},${base})`);
-    const dm = add(`( CHARACTERIZED_OBJECT(*,*) CHARACTERIZED_REPRESENTATION() DRAUGHTING_MODEL() REPRESENTATION(${name},(${[cam, part, ...shown].join(',')}),#${ctx}) )`);
+    const dm = add(`DRAUGHTING_MODEL(${name},(${[cam, part, ...shown].join(',')}),#${ctx})`);
     add(`MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP('','',${dm},${model})`);
     nViews++;
   }
