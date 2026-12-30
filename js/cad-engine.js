@@ -40,6 +40,20 @@ export class CadEngine {
     if (!this.map.Extent()) throw new Error('This STEP file has no faces');
   }
 
+  // For a piece cut by step-split.js: how many model faces each STEP face became, or null if unclear.
+  facesPerShell(expected) {
+    const { oc } = this;
+    if (this.map.Extent() === expected) return Array(expected).fill(1);
+    const counts = [];
+    for (const it = new oc.TopoDS_Iterator_2(this.shape, true, true); it.More(); it.Next()) {
+      const m = new oc.TopTools_IndexedMapOfShape_1();
+      oc.TopExp.MapShapes_1(it.Value(), oc.TopAbs_ShapeEnum.TopAbs_FACE, m);
+      counts.push(m.Extent());
+      m.delete();
+    }
+    return counts.length === expected && counts.reduce((a, b) => a + b, 0) === this.map.Extent() ? counts : null;
+  }
+
   faceInfo(face) {
     const { oc } = this;
     const T = oc.GeomAbs_SurfaceType;

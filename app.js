@@ -1344,6 +1344,7 @@ async function loadStep(path) {
     renderPickedChips();
     setStatus(`${info.name} (${info.n_faces} faces${info.cached ? ', cached' : ''})`);
     toast(`Loaded ${info.name} in ${info.cached ? 'cache' : `${info.timings?.total_s}s`}`, 'ok');
+    if (info.unread_faces) toast(`${info.unread_faces} faces could not be read and are missing from the view`, 'err');
   } catch (e) {
     hideProgress();
     setStatus('Load failed');

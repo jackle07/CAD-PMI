@@ -121,7 +121,6 @@ async function loadModel({ path, quality }, tick) {
     cached = true;
   }
   if (!mesh) {
-    if (entry.size > 60e6) tick(1, 'Large file: this can take several minutes and may run out of memory...');
     mesh = await engine({ cmd: 'load', key: entry.key, file: await stepFile(entry), quality }, tick);
   }
   S.meshes.clear(); // keep one mesh, to limit memory
@@ -129,7 +128,7 @@ async function loadModel({ path, quality }, tick) {
   return { entry, mesh, cached };
 }
 function useModel({ entry, mesh, cached }) {
-  S.model = { name: entry.name, entry, meta: mesh.meta, buf: mesh.buf, cached };
+  S.model = { name: entry.name, entry, meta: mesh.meta, buf: mesh.buf, faceIds: mesh.faceIds, cached };
   S.key = entry.key;
   Object.assign(S, readSaved(entry), { lastExport: null });
   return modelSummary();
@@ -156,10 +155,10 @@ function keepUpload(body, kind) {
 async function exportStep(tick) {
   const { entry } = S.model;
   const base = entry.name.replace(/\.[^.]+$/, '').replace(/(_PMI)+$/, '');
-  const res = await engine({ cmd: 'export', key: entry.key, file: await stepFile(entry), links: S.links, datums: S.datums }, tick);
-  S.lastExport = { name: `${base}_PMI.stp`, text: res.text };
+  const res = await engine({ cmd: 'export', key: entry.key, file: await stepFile(entry), links: S.links, datums: S.datums, faceIds: S.model.faceIds }, tick);
+  S.lastExport = { name: `${base}_PMI.stp`, blob: res.blob };
   return { size_dimensions: res.counts.dims, datums: res.counts.datums, gdt_frames: res.counts.gdt,
-    size_mb: (res.text.length / 1e6).toFixed(2), notes: res.notes };
+    size_mb: (res.blob.size / 1e6).toFixed(2), notes: res.notes };
 }
 const ids = (a) => [...new Set((a || []).map(Number))].sort((x, y) => x - y);
 const listing = (m) => [...m.values()].map((e) => ({ name: e.name, path: e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
@@ -238,14 +237,14 @@ window.fetch = async (input, opts = {}) => {
   }
 };
 
-function download(name, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function download(name, blob) {
+  const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 export const pageUrl = (p) => S.pdf.pageUrl(p);
-export const downloadCsv = () => download('balloon_links.csv', `\uFEFF${formatLinksCsv(S.links, S.datums)}`, 'text/csv');
-export const downloadStep = () => { if (S.lastExport) download(S.lastExport.name, S.lastExport.text, 'application/step'); };
+export const downloadCsv = () => download('balloon_links.csv', new Blob([`\uFEFF${formatLinksCsv(S.links, S.datums)}`], { type: 'text/csv' }));
+export const downloadStep = () => { if (S.lastExport) download(S.lastExport.name, S.lastExport.blob); };
 export const samplePaths = { step: `${SAMPLE}.stp`, pdf: `${SAMPLE}.pdf` };

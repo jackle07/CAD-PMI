@@ -17,7 +17,8 @@ Curves are measured as single touch points, not scans.
 
 ## Limits
 
-- Large STEP files are slow and can run out of browser memory. In testing, a 78 MB file with 24,500 faces took about 3 minutes and 2.4 GB of memory. For larger models, use the desktop version.
+- STEP files up to 1.5 GB can be opened. Parts are read in small pieces, several at once. In testing on 4 processor cores, a made-up 190 MB file with 29,000 faces opened in about 2 minutes.
+- Assemblies (files with placed components) are still read in one step. Large ones are slow and can run out of memory.
 - Links are tied to the model's file name and size in one browser. Export a CSV to keep a copy.
 - Linear and angle sizes are not written to AP242. Use "Distance" for a linear dimension between faces.
 
