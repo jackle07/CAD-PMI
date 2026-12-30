@@ -262,12 +262,12 @@ export const OPS = {
     return { kind: 'circle', p: add(a.apex, a.d, diameter / 2 / Math.tan((a.angle / 2) / DEG)), d: a.d, r: diameter / 2, inner: a.inner };
   } },
   apex: { label: 'Cone tip', count: [1, 1], solve: ([a]) => { need(round(a), 'this needs a cone'); return { kind: 'point', p: a.apex }; } },
-  theoretical: { label: 'Point from numbers', count: [0, 0], params: AT, solve: (_, p) => ({ kind: 'point', p: XYZ(p) }) },
-  theoline: { label: 'Line from numbers', count: [0, 0], params: { ...AT, ...TO, length: ['Length', 30] }, solve: (_, p) => lineThrough(XYZ(p), IJK(p), p.length / 2) },
-  theoplane: { label: 'Plane from numbers', count: [0, 0], params: { ...AT, ...TO }, solve: (_, p) => planeAt(XYZ(p), IJK(p)) },
-  theocircle: { label: 'Circle from numbers', count: [0, 0], params: { ...AT, ...TO, diameter: ['Diameter', 10] }, solve: (_, p) => { need(p.diameter > 0, 'the diameter must be more than zero'); return { kind: 'circle', p: XYZ(p), d: IJK(p), r: p.diameter / 2 }; } },
-  theocylinder: { label: 'Cylinder from numbers', count: [0, 0], params: { ...AT, ...TO, diameter: ['Diameter', 10], length: ['Length', 20] }, solve: (_, p) => { need(p.diameter > 0 && p.length > 0, 'the sizes must be more than zero'); return { kind: 'cylinder', p: XYZ(p), d: IJK(p), r: p.diameter / 2, h0: -p.length / 2, h1: p.length / 2 }; } },
-  theosphere: { label: 'Sphere from numbers', count: [0, 0], params: { ...AT, diameter: ['Diameter', 10] }, solve: (_, p) => { need(p.diameter > 0, 'the diameter must be more than zero'); return { kind: 'sphere', p: XYZ(p), r: p.diameter / 2 }; } },
+  theoretical: { label: 'Theoretical point', count: [0, 0], params: AT, solve: (_, p) => ({ kind: 'point', p: XYZ(p) }) },
+  theoline: { label: 'Theoretical line', count: [0, 0], params: { ...AT, ...TO, length: ['Length', 30] }, solve: (_, p) => lineThrough(XYZ(p), IJK(p), p.length / 2) },
+  theoplane: { label: 'Theoretical plane', count: [0, 0], params: { ...AT, ...TO }, solve: (_, p) => planeAt(XYZ(p), IJK(p)) },
+  theocircle: { label: 'Theoretical circle', count: [0, 0], params: { ...AT, ...TO, diameter: ['Diameter', 10] }, solve: (_, p) => { need(p.diameter > 0, 'the diameter must be more than zero'); return { kind: 'circle', p: XYZ(p), d: IJK(p), r: p.diameter / 2 }; } },
+  theocylinder: { label: 'Theoretical cylinder', count: [0, 0], params: { ...AT, ...TO, diameter: ['Diameter', 10], length: ['Length', 20] }, solve: (_, p) => { need(p.diameter > 0 && p.length > 0, 'the sizes must be more than zero'); return { kind: 'cylinder', p: XYZ(p), d: IJK(p), r: p.diameter / 2, h0: -p.length / 2, h1: p.length / 2 }; } },
+  theosphere: { label: 'Theoretical sphere', count: [0, 0], params: { ...AT, diameter: ['Diameter', 10] }, solve: (_, p) => { need(p.diameter > 0, 'the diameter must be more than zero'); return { kind: 'sphere', p: XYZ(p), r: p.diameter / 2 }; } },
 };
 
 export const isMeasured = (f) => !f.op;

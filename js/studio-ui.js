@@ -273,7 +273,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       const g = geo(f.id); if (!g || (f.hidden && !on.has(f.id))) continue; const hot = on.has(f.id);
       if (f.op || f.at || (hot && ['cylinder', 'cone', 'slot'].includes(g.kind))) draw(layer, outline(g), hot ? COLOR.sel : f.op ? COLOR.built : COLOR.path, { dots: g.kind === 'point', size: hot ? 11 : 8 });
       if (hot || !f.at) for (const p of pathsOf(f.id)) drawPath(layer, p, f, hot ? COLOR.sel : COLOR.path);
-      if (hot && on.size <= 12) label(f.name, g.kind === 'circle' ? add(g.p, perp(g.d), g.r) : g.p, '#facc15');
+      if (hot && on.size <= 12 && !Object.values(project.datums).some((d) => d.featureId === f.id)) label(f.name, g.kind === 'circle' ? add(g.p, perp(g.d), g.r) : g.p, '#facc15');
     }
   }
 
@@ -435,7 +435,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (found) return foundHtml();
     return `<button class="btn btn-primary mp-build" data-act="find">Find features automatically</button><div class="label">1. Pick on the CAD</div>
       <div class="muted-xs">Click faces on the model, or choose what to place:</div>
-      <div class="mp-tools">${Object.entries(MAKE).map(([k, [t]]) => button('make', `${ICON[k]} ${t}`, `data-kind="${k}"`, tool && !tool.fid && tool.kind === k ? 'btn-primary' : '')).join('')}<select class="select mp-mini" id="mp-numbers" title="A feature that is not on the CAD. You type its position, direction and size."><option value="">Theoretical (type X, Y, Z)...</option>${NUMBERS.map((k) => `<option value="${k}">${OPS[k].label.replace(' from numbers', '')}</option>`).join('')}</select></div>
+      <div class="mp-tools">${Object.entries(MAKE).map(([k, [t]]) => button('make', `${ICON[k]} ${t}`, `data-kind="${k}"`, tool && !tool.fid && tool.kind === k ? 'btn-primary' : '')).join('')}<select class="select mp-mini" id="mp-numbers" title="A feature that is not on the CAD. You type its position, direction and size."><option value="">Theoretical (type X, Y, Z)...</option>${NUMBERS.map((k) => `<option value="${k}">${OPS[k].label}</option>`).join('')}</select></div>
       ${toolHint()}
       ${picks.length && tool?.kind !== 'faces' ? `<div class="mp-bar"><b>${picks.length} face(s) picked</b><div class="mp-tools">${button('create', groups.length > 1 && asSlot(picks) ? 'Create slot' : groups.length > 1 ? `Create ${groups.length} features` : `Create ${typeName(groups[0]?.type).toLowerCase()}${groups[0]?.dia ? ` Ø${fmt(groups[0].dia)}` : ''}`, '', 'btn-primary')}${groups.length > 1 && groups.every((g) => g.type === 'surface') ? button('createone', 'Create as one surface') : ''}${button('unpick', 'Clear')}</div></div>` : ''}
       ${sel.length ? `<div class="mp-bar"><b>${sel.length} selected</b>: ${sel.map((id) => esc(featureById(project, id).name)).join(', ')} ${button('unselect', 'Clear')} ${sel.length > 1 ? button('delfeature', `Delete ${sel.length}`, '', 'btn-danger') : ''}
