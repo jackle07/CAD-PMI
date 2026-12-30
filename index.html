@@ -321,7 +321,7 @@
 
         <div class="drop-grid">
           <label id="drop-step" class="drop-zone">
-            <input id="new-inp-step" type="file" accept=".stp,.step" hidden />
+            <input id="new-inp-step" type="file" accept=".stp,.step,.cadpmi" hidden />
             <div class="drop-icon">🧊</div>
             <div class="drop-title">STEP CAD Model</div>
             <div id="new-step-status" class="muted-xs">Drag &amp; drop .stp / .step or click to browse</div>
@@ -366,7 +366,7 @@
             <div class="field-row space-between mb-xs">
               <span class="label">STEP Models (.stp / .step)</span>
               <label class="btn btn-xs">
-                Choose file <input id="inp-upload-step" type="file" accept=".stp,.step" hidden />
+                Choose file <input id="inp-upload-step" type="file" accept=".stp,.step,.cadpmi" hidden />
               </label>
             </div>
             <div id="list-steps" class="file-list"></div>
@@ -380,6 +380,10 @@
             </div>
             <div id="list-pdfs" class="file-list"></div>
           </div>
+        </div>
+        <div class="field-row space-between mt-sm">
+          <span class="muted-xs">Saved a project before?</span>
+          <button id="btn-open-project" class="btn btn-xs">Load Project (.cadpmi)</button>
         </div>
         <div class="field-row space-between mt-sm">
           <span class="muted-xs">Already linked balloons in the laptop app?</span>

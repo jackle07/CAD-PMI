@@ -1235,6 +1235,7 @@ function bindDropZone(zoneId, inputId, statusId, key, validExts) {
   const input = $(inputId);
   const setFile = (f) => {
     if (!f) return;
+    if (openedElsewhere(f)) return;
     const ok = validExts.some((ext) => f.name.toLowerCase().endsWith(ext));
     if (!ok) return toast(`Expected ${validExts.join(' / ')} file`, 'err');
     stagedFiles[key] = f;
@@ -1430,10 +1431,20 @@ document.querySelectorAll('[data-open-modal]').forEach((b) =>
 );
 $('btn-close-modal').addEventListener('click', () => $('modal-files').classList.add('hidden'));
 
+// A project or links file chosen in a CAD or drawing box is still opened the right way.
+const isProjectFile = (f) => /\.cadpmi$/i.test(f.name) || /\.links\.json$/i.test(f.name);
+function openedElsewhere(f) {
+  if (!isProjectFile(f)) return false;
+  $('modal-files').classList.add('hidden');
+  $('modal-new-project').classList.add('hidden');
+  openProject(f);
+  return true;
+}
 $('inp-upload-step').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
+  if (openedElsewhere(f)) return;
   const fd = new FormData();
   fd.append('file', f);
   try {
@@ -1451,6 +1462,7 @@ $('inp-upload-pdf').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
+  if (openedElsewhere(f)) return;
   const fd = new FormData();
   fd.append('file', f);
   try {
@@ -1610,6 +1622,7 @@ $('form-links').addEventListener('submit', async (e) => {
   }
 });
 
+$('btn-open-project').addEventListener('click', () => { $('modal-files').classList.add('hidden'); $('inp-load-project').click(); });
 $('btn-save-project').addEventListener('click', saveProject);
 $('inp-load-project').addEventListener('change', (e) => {
   const f = e.target.files[0];
