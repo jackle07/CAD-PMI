@@ -2,11 +2,16 @@
 // draw measuring paths on them, build characteristics, give them balloon numbers, write the CMM program.
 // Shared by the browser version and the laptop version, so it only uses what app.js passes in.
 import * as THREE from 'three';
-import { DEFAULTS, assignNames, buildPlan, featureShape, groupOf, importOld, measuredGeometry, pathPoints, splitFeatures, toCsv, toDmis } from './measure-plan.js';
+import { LineMaterial } from '../vendor/LineMaterial.js';
+import { LineSegments2 } from '../vendor/LineSegments2.js';
+import { LineSegmentsGeometry } from '../vendor/LineSegmentsGeometry.js';
+import { DEFAULTS, assignNames, buildPlan, featureShape, groupOf, importOld, measuredGeometry, splitFeatures, toCsv, toDmis } from './measure-plan.js';
 import { KINDS, recognize } from './recognize.js';
 import { FORMULA_WORDS } from './formula.js';
+import { createStrategy, pathTitle } from './strategy-ui.js';
+import { PATHS, isClosed, pathCount, pathKinds, pathLine, pathPoints } from './strategy.js';
 import { ask, closeMenu, showMenu } from './context-menu.js';
-import { CHARS, OPS, ORDERED, addFeature, cadValue, charLabel, charName, checkCharacteristic, construct, dependents, featureById, freeName, newCharacteristic, newId, newProject, perp, possibleConstructions, removal, resolveProject, rootFaces, toLink, tryGeometry, typeName, cross, add, sub, dot, len } from './project-model.js';
+import { CHARS, OPS, ORDERED, addFeature, cadValue, charLabel, charName, checkCharacteristic, construct, dependents, featureById, freeName, newCharacteristic, newId, newProject, perp, possibleConstructions, removal, resolveProject, rootFaces, toLink, tryFrame, tryGeometry, typeName, cross, add, sub, dot, len } from './project-model.js';
 
 const MESH_TOL = { draft: 1, medium: 0.3, high: 0.1 };
 const MAKE = { // features made by clicking one spot or more
@@ -15,12 +20,8 @@ const MAKE = { // features made by clicking one spot or more
   point: ['Point', 'Click any surface. Click again for more points.'],
   curve: ['Curve', 'Click points along the curve, then press Finish.'],
 };
-const DRAW = { // extra measuring paths on an existing feature
-  circle: ['+ Circle', 'Click the feature at the height you want.'], curve: ['+ Curve', 'Click points along the curve on the plane, then press Finish.'],
-  ring: ['+ Circle on plane', 'Click the centre, then a second point for the radius.'], points: ['+ Points', 'Click each point, then press Finish.'],
-};
 const SETTINGS = [['tipDia', 'Tip Ø'], ['shaftDia', 'Shaft Ø'], ['stylusLength', 'Stylus length'], ['approach', 'Approach'], ['clearance', 'Clearance'],
-  ['planePoints', 'Auto points: plane'], ['circlePoints', 'Auto points: circle'], ['levels', 'Auto circles: cylinder']];
+  ['planePoints', 'Suggested points: plane'], ['circlePoints', 'Points on a circle'], ['levels', 'Suggested circles: cylinder']];
 const ICON = { circle: '○', cylinder: '⌭', cone: '△', plane: '▱', sphere: '●', line: '╱', point: '•', curve: '∿', surface: '◠', slot: '⬭', ellipse: '⬯', hole: '⌭', boss: '⌭', arc: '◜' };
 const NUMBERS = ['theoretical', 'theoline', 'theoplane', 'theocircle', 'theocylinder', 'theosphere'];
 const LONG = 200; // rows shown at once in a list
@@ -28,7 +29,7 @@ const MODS = { '': 'None', M: 'Ⓜ Maximum material', L: 'Ⓛ Least material', F
 const LETTERS = [...'ABCDEFGH'];
 const COLOR = { sel: 0xfacc15, path: 0x22d3ee, built: 0xc084fc, ghost: 0xf472b6 };
 
-export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {}, showOnDrawing = null, showCallout = null }) {
+export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {}, showOnDrawing = null, showCallout = null, onQuiet = null }) { // onQuiet: hide other things on the model while a path is being edited
   // remember: keep the project in this browser between visits, with save and load buttons in the Program tab. Otherwise the app saves it through saveData and loadData.
   const panel = Object.fromEntries(['features', 'chars', 'program'].map((k) => [k, document.getElementById(`tab-${k}`)]));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -40,7 +41,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   let csel = [];                     // characteristics chosen together with Ctrl or Shift
   let cur = null; let slot = 1;      // the open characteristic, and which of its features a click fills
   let balloon = null; let prefill = null; // a clicked balloon that has no characteristic yet
-  let plan = null; let busy = false; let showMoves = true; let query = '';
+  let plan = null; let busy = false; let showMoves = false; let query = '';
   let found = null; let finding = false; let limit = LONG; // result of the automatic search
   const shapes = new Map(); let meshOf = null; let meshData = null;
 
@@ -94,7 +95,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (projectId !== id || pending !== undefined) {
       const same = projectId === id; // an undo or a loaded project on the open model keeps the view as it is
       projectId = id; project = newProject(); picks = []; plan = null; balloon = null; found = null; finding = false; stop(); closeMenu();
-      if (!same) { sel = []; csel = []; cur = null; limit = LONG; shapes.clear(); Object.keys(info).forEach((k) => delete info[k]); }
+      if (!same) { strategy.reset(); sel = []; csel = []; cur = null; limit = LONG; shapes.clear(); Object.keys(info).forEach((k) => delete info[k]); }
       const given = pending; pending = undefined;
       try { const old = given !== undefined ? given : remember ? JSON.parse(localStorage.getItem(`cad-pmi-project:${fileId()}`) || 'null') : null; if (old?.version === 1) project = { ...newProject(), ...structuredClone(old) }; } catch { /* start clean */ }
     }
@@ -204,19 +205,29 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       ${have ? `<div class="muted-xs">${have} more are already in your list.</div>` : ''}${found.skipped ? `<div class="muted-xs">${found.skipped} face(s) have a free or unusual shape. Click them yourself to use them as surfaces.</div>` : ''}
       <div class="field-row mt-sm mp-sticky">${button('addfound', `Add ${n} feature${n === 1 ? '' : 's'}`, n ? '' : 'disabled', 'btn-primary')}${button('closefound', 'Cancel')}</div>`;
   }
-  const addPath = (featureId, p) => { const n = pathsOf(featureId).length + 1; project.paths.push({ id: newId(project, 'P'), name: `${featureById(project, featureId).name}_path_${n}`, featureId, ...p }); };
+  const addPath = (featureId, p) => { const base = `${featureById(project, featureId).name}_path_`; let n = pathsOf(featureId).length + 1; while (project.paths.some((x) => x.name === base + n)) n++; const made = { id: newId(project, 'P'), name: base + n, featureId, ...p }; project.paths.push(made); return made; };
   const featureOfFace = (fid) => project.features.find((f) => !f.op && !f.at && f.faces.includes(fid));
 
   // ---------------------------------------------------------------- drawing in 3D
   const layer = new THREE.Group(); const ghost = new THREE.Group(); const moves = new THREE.Group(); scene.add(layer, ghost, moves);
-  const clear = (g) => { for (const c of [...g.children]) { g.remove(c); c.geometry?.dispose?.(); c.material.map?.dispose(); c.material.dispose(); } };
+  const DOT = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.strokeStyle = '#0b0f14'; x.lineWidth = 8; x.beginPath(); x.arc(32, 32, 26, 0, 7); x.fill(); x.stroke(); return new THREE.CanvasTexture(c); })(); // round points
+  const clear = (g) => { for (const c of [...g.children]) { g.remove(c); c.traverse((x) => { x.geometry?.dispose?.(); if (x.material?.map !== DOT) x.material?.map?.dispose(); x.material?.dispose(); }); } };
   function draw(into, list, color, { line = true, dots = true, closed = false, size = 8 } = {}) {
     if (!list.length) return;
     const flat = new Float32Array((closed ? [...list, list[0]] : list).flat());
     const g = () => new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(flat, 3));
     const put = (o) => { o.renderOrder = 10; o.frustumCulled = false; into.add(o); };
     if (line && list.length > 1) put(new THREE.Line(g(), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true })));
-    if (dots) put(new THREE.Points(g(), new THREE.PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false, transparent: true })));
+    if (dots) put(new THREE.Points(g(), new THREE.PointsMaterial({ color, size: size + 1, map: DOT, sizeAttenuation: false, depthTest: false, transparent: true })));
+  }
+  // A measuring path the way it lies on the part: solid where you can see it, faint behind the part. list and dots are a little off the surface.
+  function drawOn(into, list, dots, color, { closed = false, size = 8, width = 2.5 } = {}) {
+    const l = closed && list.length > 2 ? [...list, list[0]] : list; const seg = l.slice(1).flatMap((p, i) => [...l[i], ...p]); const r = renderer.domElement.getBoundingClientRect();
+    for (const hidden of [true, false]) {
+      const look = { color, transparent: true, depthTest: !hidden, depthWrite: false, opacity: hidden ? 0.22 : 1 }; const put = (o) => { o.renderOrder = hidden ? 9 : 10; o.frustumCulled = false; o.raycast = () => {}; into.add(o); };
+      if (seg.length) { const g = new LineSegmentsGeometry(); g.setPositions(seg); const m = new LineMaterial({ ...look, linewidth: width }); m.resolution.set(r.width, r.height); put(new LineSegments2(g, m)); }
+      if (dots.length) put(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(dots.flat()), 3)), new THREE.PointsMaterial({ ...look, size, map: DOT, sizeAttenuation: false })));
+    }
   }
   const modelSize = () => state.meshObj.geometry.boundingSphere?.radius || 50;
   function outline(g) { // lines that stand for a feature on the screen
@@ -237,23 +248,26 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   }
   function drawPath(into, p, f, color) {
     const group = groupFor(f); const shape = group && shapeOf(group); if (!shape || (p.type === 'circle' && !shape.round)) return;
-    if (p.type !== 'points') draw(into, pathPoints({ ...p, count: 72 }, group, shape.round).map((h) => h.p), color, { dots: false, closed: p.type === 'ring' || (p.type === 'circle' && (p.sweep ?? 360) >= 360) });
-    draw(into, pathPoints(p, group, shape.round).map((h) => h.p), color, { line: false, size: 7 });
+    const more = { patch: shape.patch, geometry: f.geometry, lift: modelSize() / 400 }; const up = (h) => add(h.p, h.n || shape.patch.tris[0].n, more.lift);
+    drawOn(into, p.type === 'points' ? [] : pathLine(p, group, shape.round, more), pathPoints(p, group, shape.round, more).filter((h) => !p.off?.includes(h.i)).map(up), color, { closed: isClosed(p) });
   }
-  let lit = '';
+  let lit = ''; let wasQuiet = false;
   function highlight(ids) {
     const key = ids.join(','); if (key === lit && ids.every((f) => state.coaxHighlight.has(f)) && !state.picked.size) return;
     lit = key; state.coaxHighlight = new Set(ids); state.picked.clear(); state.pickedTo.clear(); repaintAllFaces();
   }
-  const chosen = () => { const c = activeTab() === 'chars' && current(); return c ? [...c.features, ...c.features2] : activeTab() === 'features' ? sel : []; };
+  const chosen = () => { const c = activeTab() === 'chars' && current(); if (activeTab() === 'program') return strategy.id() ? [strategy.id()] : []; return c ? [...c.features, ...c.features2] : activeTab() === 'features' ? sel : []; };
   function redraw() {
-    clear(layer); clear(moves);
+    clear(layer); clear(moves); strategy.off();
+    const quiet = activeTab() === 'program' && Boolean(project && modelId()); if (quiet !== wasQuiet) { wasQuiet = quiet; onQuiet?.(quiet); }
     if (!activeTab() || !project || !modelId()) { if (lit) highlight([]); return; }
     if (found && activeTab() === 'features') { highlight(shownFound().filter((x) => x.on).flatMap((x) => x.faces)); return; }
     const on = new Set(chosen());
-    highlight([...new Set([...picks, ...[...on].map((id) => featureById(project, id)).filter((f) => f && !f.op && !f.at).flatMap((f) => f.faces)])]);
+    highlight([...new Set([...picks, ...[...on].map((id) => featureById(project, id)).filter((f) => f && !f.op && (!f.at || activeTab() === 'program')).flatMap((f) => f.faces)])]);
+    if (activeTab() === 'program' && strategy.id()) { strategy.redraw(); strategy.check(); return; }
     if (activeTab() === 'program' && plan && showMoves) {
-      draw(moves, plan.path, 0xf59e0b, { dots: false }); draw(moves, plan.features.flatMap((f) => f.hits.map((h) => h.p)), 0xfde047, { line: false, size: 5 }); return;
+      const g = new THREE.BufferGeometry().setFromPoints(plan.path.map((q) => new THREE.Vector3(...q))); const s = modelSize() / 60;
+      const l = new THREE.Line(g, new THREE.LineDashedMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.5, dashSize: s, gapSize: s })); l.computeLineDistances(); l.frustumCulled = false; moves.add(l);
     }
     for (const f of project.features) {
       const g = geo(f.id); if (!g || (f.hidden && !on.has(f.id))) continue; const hot = on.has(f.id);
@@ -290,11 +304,14 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const roundAt = (hit) => { const group = splitFeatures([hit.fid], info)[0]; const s = ['cylinder', 'cone'].includes(group?.type) ? shapeOf(group)?.round : null; return s && { group, s: Math.max(s.lo, Math.min(s.hi, s.lo + Math.round((dot(hit.p, group.axis) - s.lo) * 10) / 10)) }; };
   function click(e) { // true when this panel used the click
     const tab = activeTab(); if (!tab || !project || !state.meshObj) return false;
-    if (tab === 'program') return true;
     clickAt(e, pick(e)).catch((x) => toast(x.message, 'err')); return true;
   }
   async function clickAt(e, hit) {
     if (hit) await loadFaces([hit.fid]);
+    if (activeTab() === 'program') { // a click on a feature opens how it is measured
+      if (strategy.click(e, hit)) return; const at = nearFeature(e); const f = (at && !at.op ? at : null) || (hit && featureOfFace(hit.fid));
+      if (f) { if (f.id !== strategy.id()) strategy.open(f.id); } else if (hit) { strategy.open(null); strategy.askFace(hit.fid); } else strategy.open(null); return;
+    }
     if (found && activeTab() === 'features') {
       const x = hit && found.items.find((i) => i.faces.includes(hit.fid)); if (!x) { if (hit) toast('Nothing was found on this face. Close the results and click it to make a feature yourself.', 'err'); return; }
       if (x.exists) { toast(`${x.exists} is already in your list`, 'err'); return; } if (!passes(x)) { toast('The limits you typed leave this one out', 'err'); return; }
@@ -321,48 +338,46 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const useCad = (c) => { const v = cadValue(project, c); if (v !== null) c.nominal = String(Number(v.toFixed(3))); };
   function stop() { if (tool?.kind === 'faces') picks = []; tool = null; pts = []; clear(ghost); renderer.domElement.style.cursor = ''; }
   function toolClick(hit) {
-    const { kind, fid } = tool; const own = fid && featureById(project, fid);
+    const { kind } = tool;
     if (kind === 'faces') { tool.faces = toggle(tool.faces, hit.fid); picks = tool.faces; render(); return; }
-    if (own && !own.faces.includes(hit.fid)) { toast(`Click on ${own.name}`, 'err'); return; }
     if (kind === 'circle') {
       const at = roundAt(hit); if (!at) { toast('Circles go on a cylinder or cone', 'err'); return; }
-      if (own) addPath(fid, { type: 'circle', s: at.s, start: 0, sweep: 360, count: options().circlePoints }); else sel = [makeAt('circle', hit, { s: at.s }).id];
+      sel = [makeAt('circle', hit, { s: at.s }).id];
       clear(ghost); changed(); return;
     }
     if (kind === 'point') { sel = [makeAt('point', hit, { p: hit.p, n: hit.n }).id]; changed(); return; }
     const flat = info[hit.fid].type === 'plane';
-    if (['line', 'ring'].includes(kind) || (kind === 'curve' && own)) if (!flat) { toast('This one goes on a flat face', 'err'); return; }
-    if (pts.length && !own && pts[0].fid !== hit.fid && kind !== 'curve') { toast('Stay on the same face', 'err'); return; }
+    if (kind === 'line' && !flat) { toast('This one goes on a flat face', 'err'); return; }
+    if (pts.length && pts[0].fid !== hit.fid && kind !== 'curve') { toast('Stay on the same face', 'err'); return; }
     pts.push(hit);
     if (kind === 'line' && pts.length === 2) { if (len(sub(pts[1].p, pts[0].p)) < 1) { pts.pop(); return; } sel = [makeAt('line', pts[0], { a: pts[0].p, b: pts[1].p, n: pts[0].n }).id]; pts = []; clear(ghost); changed(); return; }
-    if (kind === 'ring' && pts.length === 2) { addPath(fid, { type: 'ring', center: pts[0].p, radius: Math.round(len(sub(pts[1].p, pts[0].p)) * 10) / 10, count: 12 }); stop(); changed(); return; }
     ghostPoints(); render();
   }
-  function ghostPoints() { clear(ghost); draw(ghost, pts.map((q) => q.p), COLOR.ghost, { line: tool?.kind !== 'points', size: 10 }); }
+  function ghostPoints() { clear(ghost); draw(ghost, pts.map((q) => q.p), COLOR.ghost, { size: 10 }); }
   function finish() {
     if (tool?.kind === 'faces') { saveFaces(); return; }
-    const { kind, fid } = tool || {}; const list = pts.map((q) => ({ p: q.p, n: q.n }));
+    const { kind } = tool || {}; const list = pts.map((q) => ({ p: q.p, n: q.n }));
     if (kind === 'curve' && list.length < 2) { toast('A curve needs at least two points', 'err'); return; }
-    if (kind === 'curve' && !fid) {
+    if (kind === 'curve') {
       sel = [makeAt('curve', pts[0], { pts: list }).id]; featureById(project, sel[0]).faces = [...new Set(pts.map((q) => q.fid))];
       const flat = featureById(project, sel[0]).faces.length === 1 && info[pts[0].fid].type === 'plane';
       addPath(sel[0], flat ? { type: 'curve', pts: list.map((q) => q.p), closed: false, count: Math.max(10, list.length) } : { type: 'points', pts: list });
-    } else if (kind === 'curve') addPath(fid, { type: 'curve', pts: list.map((q) => q.p), closed: false, count: 10 });
-    else if (kind === 'points' && list.length) addPath(fid, { type: 'points', pts: list });
+    }
     stop(); changed();
   }
   let hoverTimer = null;
   renderer.domElement.addEventListener('pointermove', (e) => {
-    if (tool?.kind !== 'circle' || e.buttons || !activeTab()) return;
+    const wanted = () => (activeTab() === 'program' ? strategy.tool() : tool?.kind) === 'circle'; if (e.buttons || !activeTab() || !wanted()) return;
     clearTimeout(hoverTimer);
     hoverTimer = setTimeout(async () => {
-      const hit = state.meshObj && pick(e); if (hit) await loadFaces([hit.fid]); if (tool?.kind !== 'circle') return;
-      clear(ghost); const at = hit && roundAt(hit); if (!at || (tool.fid && !featureById(project, tool.fid).faces.includes(hit.fid))) return;
+      const hit = state.meshObj && pick(e); if (hit) await loadFaces([hit.fid]); clear(ghost); if (!wanted()) return;
+      const at = hit && roundAt(hit); if (!at || (!tool && !featureById(project, strategy.id())?.faces.includes(hit.fid))) return;
       draw(ghost, pathPoints({ type: 'circle', s: at.s, count: 72 }, at.group, shapeOf(at.group).round).map((h) => h.p), COLOR.ghost, { dots: false, closed: true });
     }, state.nTris > 200000 ? 110 : 16);
   });
   window.addEventListener('keydown', (e) => {
     if (!activeTab() || !project || ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName) || document.querySelector('.modal-backdrop:not(.hidden)')) return;
+    if (activeTab() === 'program') { if (strategy.key(e)) e.preventDefault(); return; }
     if (e.key === 'Escape') { if (tool) stop(); else { sel = []; picks = []; csel = []; } render(); }
     if (e.key === 'Delete' && !tool && !found) { if (activeTab() === 'features' && sel.length) deleteFeatures([...sel]); else if (activeTab() === 'chars' && (csel.length || cur)) deleteChars(csel.length ? [...csel] : [cur]); }
     if (e.key === 'F2' && activeTab() === 'features' && sel.length) { e.preventDefault(); focusOn('[data-fname]'); } else if (e.key === 'F2' && activeTab() === 'chars' && current()) { e.preventDefault(); focusOn('[data-k=name]'); }
@@ -374,7 +389,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     busy = true; stop(); render();
     try {
       const mine = projectId;
-      const result = await buildPlan({ mesh: mesh(), faces: info, project, options: { ...options(), meshTol: MESH_TOL[quality()] || 0.3 },
+      const result = await buildPlan({ mesh: mesh(), faces: info, project, options: { ...options(), explicit: true, meshTol: MESH_TOL[quality()] || 0.3 },
         onProgress: (pct, msg) => { const s = document.getElementById('mp-status'); if (s) s.textContent = `${pct}% · ${msg}`; return new Promise((r) => { setTimeout(r, 0); }); } });
       if (mine === projectId) plan = result;
     } catch (e) { toast(e.message, 'err'); }
@@ -396,28 +411,18 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const at = ['plane', 'surface', 'curve'].includes(g.kind) ? '' : ` at ${g.p.map(fmt).join(', ')}`;
     return esc(`${size}${at}${f.op ? ` · ${OPS[f.op].label} of ${f.from.map((id) => featureById(project, id)?.name).join(', ') || 'numbers'}` : ''}`);
   }
-  function pathRow(f, p) {
-    const at = `data-path="${p.id}"`; const round = groupFor(f) && shapeOf(groupFor(f))?.round;
-    const body = p.type === 'circle' ? field(`${at} data-k="h"`, (p.s - round.lo).toFixed(1), `Height (0 to ${(round.hi - round.lo).toFixed(1)})`) + field(`${at} data-k="count"`, p.count, 'Points') + field(`${at} data-k="start"`, p.start, 'Start °') + field(`${at} data-k="sweep"`, p.sweep, 'Sweep °')
-      : p.type === 'ring' ? field(`${at} data-k="radius"`, p.radius, 'Radius') + field(`${at} data-k="count"`, p.count, 'Points')
-        : p.type === 'curve' ? `${field(`${at} data-k="count"`, p.count, 'Points')}${f.type === 'line' ? '' : `<label class="chk-inline"><input type="checkbox" ${p.closed ? 'checked' : ''} ${at} data-k="closed" /> Closed</label>`}` : `<span class="muted-xs">${p.pts.length} point(s)</span>`;
-    const name = { circle: 'Circle path', ring: 'Circle path on plane', curve: 'Curve path', points: 'Points' }[p.type];
-    return `<div class="mp-path"><div class="field-row space-between"><b>${name}</b>${f.type === 'circle' || f.type === 'line' ? '' : button('delpath', '✕', at, 'btn-danger')}</div><div class="mp-fields">${body}</div></div>`;
-  }
   function featureDetail(f) {
     const list = pathsOf(f.id); const letter = Object.keys(project.datums).find((l) => project.datums[l].featureId === f.id) || '';
-    const kinds = f.op || f.at ? [] : f.type === 'plane' ? ['curve', 'ring', 'points'] : ['cylinder', 'cone'].includes(f.type) ? ['circle', 'points'] : ['points'];
-    const alike = !f.op && !f.at && ['cylinder', 'cone'].includes(f.type) && list.some((p) => p.type === 'circle') ? twins(f) : [];
     const params = Object.entries(f.op ? OPS[f.op].params || {} : {}).map(([k, [text, first, choices]]) => (choices ? `<label class="mp-field"><span>${esc(text)}</span><select class="select" data-param="${k}" data-id="${f.id}">${choices.map(([v, t]) => `<option value="${v}" ${v === String(f.params[k] ?? first) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : field(`data-param="${k}" data-id="${f.id}"`, f.params[k] ?? first, text))).join('');
     return `<div class="mp-fields">${field(`data-fname="${f.id}" maxlength="32"`, f.name, 'Name', 'text')}
       <label class="mp-field"><span>Datum</span><select class="select" data-datum="${f.id}"><option value="">Not a datum</option>${LETTERS.map((l) => `<option ${l === letter ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${params}</div>
-      ${f.op ? '<div class="muted-xs">Constructed from other features, so it needs no measuring path.</div>' : `${list.map((p) => pathRow(f, p)).join('') || `<div class="muted-xs">${f.type === 'slot' ? 'No measuring path drawn, so 10 points are placed around the slot.' : ['point', 'curve'].includes(f.type) ? 'Measured at the points you clicked.' : 'No measuring path drawn, so points are placed automatically.'}</div>`}
-      <div class="mp-tools mt-sm">${kinds.map((k) => button('draw', DRAW[k][0], `data-kind="${k}" data-id="${f.id}"`, tool?.fid === f.id && tool.kind === k ? 'btn-primary' : '')).join('')}${alike.length ? button('twins', `Copy circles to ${alike.length} alike`, `data-id="${f.id}"`) : ''}</div>`}
+      ${f.op ? '<div class="muted-xs">Constructed from other features, so it needs no measuring path.</div>' : `<div class="muted-xs">${list.length ? `Measured with ${list.map((p) => pathTitle(p).toLowerCase()).join(', ')}, ${pointsOf(f)} points.` : ['point', 'curve'].includes(f.type) ? 'Measured where you clicked it.' : 'No measuring path yet, so it is not measured.'}</div>
+      <div class="mp-tools mt-sm">${button('strategy', 'Measuring strategy', `data-id="${f.id}"`, 'btn-primary')}</div>`}
       <div class="field-row mt-sm">${button('zoom', 'Zoom to it', `data-id="${f.id}"`)}${!f.op && !f.at ? button('faces', 'Change its faces', `data-id="${f.id}"`) : ''}${['move', 'rotate'].includes(f.op) ? button('repeat', 'Repeat it', `data-id="${f.id}" title="Makes the next copy at the same step"`) : ''}${button('delfeature', 'Delete', `data-id="${f.id}"`, 'btn-danger')}</div>`;
   }
-  const twins = (f) => project.features.filter((x) => x !== f && !x.op && !x.at && x.type === f.type && Math.abs(x.geometry.r - f.geometry.r) < 0.03 && Math.abs((x.geometry.h1 - x.geometry.h0) - (f.geometry.h1 - f.geometry.h0)) < 0.05);
+  const pointsOf = (f) => { const g = groupFor(f); const s = g && shapeOf(g); return s ? pathsOf(f.id).reduce((n, p) => n + pathCount(p, g, s.round, { patch: s.patch, geometry: f.geometry }) - (p.off?.length || 0), 0) : 0; };
   const hint = (text, more = '') => `<div class="mp-hint">${text}<div class="field-row mt-sm">${more}${button('stop', tool?.kind === 'circle' || tool?.kind === 'point' ? 'Done' : 'Cancel')}</div></div>`;
-  const toolHint = () => { if (!tool) return ''; if (tool.kind === 'faces') return hint(`<b>${esc(featureById(project, tool.fid)?.name)}</b>: click faces to add them or take them away.`, button('finish', `Use these ${tool.faces.length} face(s)`, '', 'btn-accent')); const t = tool.fid ? DRAW[tool.kind] : MAKE[tool.kind]; return hint(`${tool.fid ? `<b>${esc(featureById(project, tool.fid)?.name)}</b>: ` : ''}${t[1]}`, ['curve', 'points'].includes(tool.kind) ? button('finish', `Finish (${pts.length})`, '', 'btn-accent') + button('undo', 'Undo point') : ''); };
+  const toolHint = () => { if (!tool) return ''; if (tool.kind === 'faces') return hint(`<b>${esc(featureById(project, tool.fid)?.name)}</b>: click faces to add them or take them away.`, button('finish', `Use these ${tool.faces.length} face(s)`, '', 'btn-accent')); return hint(MAKE[tool.kind][1], tool.kind === 'curve' ? button('finish', `Finish (${pts.length})`, '', 'btn-accent') + button('undo', 'Undo point') : ''); };
   const kindsFor = (ids) => { // characteristics that fit the chosen features
     const gs = ids.map(geo); if (!ids.length || gs.some((g) => !g)) return [];
     return Object.keys(CHARS).filter((k) => gs.every((g) => CHARS[k].on.includes(g.kind)) && (!CHARS[k].two || ids.length === 2));
@@ -483,20 +488,31 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   }
   function programHtml() {
     const o = options(); const names = plan && assignNames(plan); const errs = plan?.notes.filter((n) => n.level === 'error').length;
-    const ready = project.characteristics.filter((c) => !checkCharacteristic(project, c).length).length;
-    return `<div>${project.features.length} features, ${ready} of ${project.characteristics.length} characteristics complete.</div>
+    if (strategy.id()) return strategy.html(); const ready = project.characteristics.filter((c) => !checkCharacteristic(project, c).length).length;
+    return `${strategy.listHtml(measureQuery)}<hr class="sep" /><div class="label">Measuring program</div><div>${project.features.length} features, ${ready} of ${project.characteristics.length} characteristics complete.</div>
       <details><summary>Stylus and machine settings (mm)</summary>
         <label class="mp-field"><span>Model axis pointing up</span><select class="select" data-opt="up">${['+X', '-X', '+Y', '-Y', '+Z', '-Z'].map((a) => `<option ${a === o.up ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
         <div class="mp-fields">${SETTINGS.map(([k, t]) => field(`data-opt="${k}" min="0"`, o[k], t)).join('')}</div></details>
       <button class="btn btn-primary mp-build" data-act="build" ${busy ? 'disabled' : ''}>${busy ? 'Building...' : 'Build measuring program'}</button><div id="mp-status" class="muted-xs"></div>
       ${!plan ? '' : `<div class="mp-result"><div><b>${plan.stats.features}</b> measured and <b>${plan.stats.constructed}</b> constructed features, <b>${plan.stats.points}</b> points, <b>${plan.stats.chars}</b> characteristics, ${(plan.stats.length / 1000).toFixed(1)} m of travel</div>
         <div class="mp-warn">Not proven on a machine. Only the part was checked for collisions, not fixtures, the probe head or the table. Simulate it in your CMM software and run it slowly first.</div>
-        <label class="chk-inline"><input id="mp-moves" type="checkbox" ${showMoves ? 'checked' : ''} /> Show the whole path in 3D</label>
+        <label class="chk-inline"><input id="mp-moves" type="checkbox" ${showMoves ? 'checked' : ''} /> Show the travel between features in 3D</label>
         ${plan.notes.length ? `<details ${errs ? 'open' : ''}><summary>${plan.notes.length} thing(s) to check</summary><div class="list-stack">${plan.notes.map((n) => `<div class="list-card issue-${n.level}"><div class="list-card-sub">${n.who ? `<b>${esc(n.who)}</b>: ` : ''}${esc(n.message)}</div></div>`).join('')}</div></details>` : ''}
         <details><summary>Names in the CMM program</summary>${plan.chars.map((c) => `<div class="muted-xs"><b>${esc(names.chars.get(c))}</b>: ${esc(c.features.map((f) => names.features.get(f)).join(', '))}${c.refs?.length ? ` | ${c.refs.join(' ')}` : ''}</div>`).join('')}</details>
         <div class="action-stack"><button data-act="dmis" class="btn btn-accent">Download CMM program (DMIS)</button><button data-act="csv" class="btn">Download names and limits (CSV)</button></div></div>`}${remember ? `<hr class="sep" /><div class="label">Project file</div><div class="muted-xs">Features, paths and characteristics are saved in this browser. Save a file to keep or share them.</div>
       <div class="field-row mt-sm">${button('savefile', 'Save project')}<label class="btn btn-xs">Load project<input id="mp-load" type="file" accept=".json" hidden /></label></div>` : ''}`;
   }
+  let measureQuery = '';
+  const strategy = createStrategy({
+    scene, camera, renderer, state, esc, field, button, draw, clear, drawOn, toast, pick, info, mesh, modelSize, groupFor, shapeOf, pathsOf, addPath, options,
+    project: () => project, active: () => activeTab() === 'program' && Boolean(project && modelId()), icon: (t) => ICON[t], frame: () => tryFrame(project).frame, planOptions: () => ({ ...options(), explicit: true, meshTol: MESH_TOL[quality()] || 0.3 }),
+    render: () => render(), changed: () => changed(), scrollTop: () => { panel.program.scrollTop = 0; }, setQuery: (q) => { measureQuery = q; render(); },
+    makeFace: (fid) => makeFrom(splitFeatures([fid], info)[0]),
+    pathMoved: (f, p) => { // a circle or line feature is where its path is
+      if (f.type === 'circle' && p.type === 'circle') f.at.s = p.s; else if (f.type === 'line' && p.type === 'curve') { [f.at.a] = p.pts; f.at.b = p.pts[p.pts.length - 1]; } else { changed(); return; }
+      f.geometry = measuredGeometry(mesh(), groupFor(f), f.type, f.at); resync(f.id); changed();
+    },
+  });
   const HTML = { features: featuresHtml, chars: charsHtml, program: programHtml };
 
   // A click on a button must not be lost because leaving a text box redraws the panel first.
@@ -518,7 +534,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     root.innerHTML = HTML[tab]();
     const now = root.querySelectorAll('details'); if (now.length === opened.length) now.forEach((d, i) => { d.open = opened[i]; });
     root.scrollTop = scroll; if (focus >= 0) root.querySelectorAll('input, select, button')[focus]?.focus({ preventScroll: true });
-    renderer.domElement.style.cursor = tool ? 'crosshair' : ''; redraw();
+    renderer.domElement.style.cursor = tool || (tab === 'program' && strategy.tool()) ? 'crosshair' : ''; redraw();
   }
   const reveal = () => setTimeout(() => document.getElementById('mp-open')?.scrollIntoView({ block: 'nearest' }), 0);
   function openChar(c) { cur = c?.id || null; slot = c?.features.length && CHARS[c.kind].two && !c.features2.length ? 2 : 1; stop(); picks = []; if (activeTab() !== 'chars') switchTab('chars'); render(); reveal(); }
@@ -562,7 +578,6 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const fs = ids.map((id) => featureById(project, id)); const f = fs.length === 1 ? fs[0] : null; const letter = f && Object.keys(project.datums).find((l) => project.datums[l].featureId === f.id);
     const used = project.characteristics.filter((c) => [...c.features, ...c.features2].some((x) => ids.includes(x))); const gs = ids.map(geo);
     const fits = project.characteristics.filter((c) => !CHARS[c.kind].calc && !CHARS[c.kind].two && gs.every((g) => g && CHARS[c.kind].on.includes(g.kind)) && ids.some((x) => !c.features.includes(x)));
-    const kinds = !f || f.op || f.at ? [] : f.type === 'plane' ? ['curve', 'ring', 'points'] : ['cylinder', 'cone'].includes(f.type) ? ['circle', 'points'] : ['points'];
     const show = (l) => { l.forEach((x) => { delete x.hidden; }); }; const lined = fs.filter((x) => x.op || x.at || pathsOf(x.id).length); const faces = [...new Set(ids.flatMap((id) => rootFaces(project, id)))];
     return [{ head: f ? f.name : `${fs.length} features` },
       f && { label: 'Rename', icon: '✎', key: 'F2', run: () => { select1([f.id]); focusOn('[data-fname]'); } },
@@ -574,7 +589,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       { label: 'Construct from', icon: '✚', sub: possibleConstructions(project, ids).map((o) => ({ label: constructLabel(o), icon: ICON[o.kind], run: () => { sel = [construct(project, o).id]; showFeatures(); changed(); } })) },
       f && { label: letter ? `Datum ${letter}` : 'Make it a datum', sub: [letter && { label: 'Not a datum', run: () => { setDatum(letter, null); changed(); } }, ...LETTERS.map((l) => { const other = project.datums[l] && project.datums[l].featureId !== f.id && featureById(project, project.datums[l].featureId); return { label: `Datum ${l}${other ? ` (now ${other.name})` : ''}`, checked: l === letter, run: () => { if (l === letter) return; if (letter) setDatum(letter, null); setDatum(l, f.id); changed(); } }; })] },
       '-',
-      ...kinds.map((k) => ({ label: `Add path: ${DRAW[k][0].replace('+ ', '').toLowerCase()}`, icon: '∿', run: () => { select1([f.id]); act.draw({ id: f.id, kind: k }); } })),
+      f && !f.op && { label: 'Measuring strategy', icon: '∿', run: () => act.strategy({ id: f.id }) },
+      f && !f.op && { label: 'Add a path', sub: pathKinds(f.type).map((k) => ({ label: PATHS[k].label, run: () => act.draw({ id: f.id, kind: k }) })) },
       f && !f.op && !f.at && { label: 'Change its faces', run: () => { select1([f.id]); act.faces({ id: f.id }); } },
       f && (f.op || f.at) && { label: 'Duplicate', icon: '⧉', run: () => { showFeatures(); copyFeature(f); } },
       f && ['move', 'rotate'].includes(f.op) && { label: 'Repeat at the same step', run: () => { showFeatures(); act.repeat({ id: f.id }); } },
@@ -615,7 +631,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   }
   async function menuOnModel(e) {
     if (!project || projectId !== modelId() || !state.triRanges) return; const hit = pick(e); if (hit) await loadFaces([hit.fid]);
-    if (tool) { showMenu(e.clientX, e.clientY, [['curve', 'points', 'faces'].includes(tool.kind) && { label: 'Finish', key: 'Enter', run: finish }, pts.length && { label: 'Undo point', run: act.undo }, { label: 'Cancel', key: 'Esc', run: act.stop }]); return; }
+    if (activeTab() === 'program' && strategy.tool()) { showMenu(e.clientX, e.clientY, [['curve', 'scurve', 'points'].includes(strategy.tool()) && { label: 'Finish', key: 'Enter', run: act['st-finish'] }, { label: 'Undo point', run: act['st-undo'] }, { label: 'Cancel', key: 'Esc', run: act['st-cancel'] }]); return; }
+    if (tool) { showMenu(e.clientX, e.clientY, [['curve', 'faces'].includes(tool.kind) && { label: 'Finish', key: 'Enter', run: finish }, pts.length && { label: 'Undo point', run: act.undo }, { label: 'Cancel', key: 'Esc', run: act.stop }]); return; }
     const f = nearFeature(e) || (hit && featureOfFace(hit.fid)); if (f) { menu('feature', f.id, e.clientX, e.clientY); return; }
     if (!hit) { showMenu(e.clientX, e.clientY, generalItems()); return; }
     const list = picks.includes(hit.fid) ? [...picks] : [hit.fid]; const groups = splitFeatures(list, info); const slotGroup = asSlot(list);
@@ -642,7 +659,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   // ---------------------------------------------------------------- actions
   const act = {
     make: (d) => { const again = tool && !tool.fid && tool.kind === d.kind; stop(); if (!again) tool = { kind: d.kind }; render(); },
-    draw: (d) => { const again = tool?.fid === d.id && tool.kind === d.kind; stop(); if (!again) tool = { kind: d.kind, fid: d.id }; render(); },
+    ...strategy.act, strategy: (d) => { stop(); if (activeTab() !== 'program') switchTab('program'); strategy.open(d.id); }, draw: (d) => { act.strategy(d); strategy.start(d.kind); },
     stop: () => { stop(); render(); }, finish, undo: () => { pts.pop(); ghostPoints(); render(); },
     create: () => { const one = asSlot(picks); const made = one ? [addFeature(project, { type: 'slot', kind: 'slot', faces: one.faces, geometry: one.geometry })] : splitFeatures(picks, info).map(makeFrom).filter(Boolean); picks = []; sel = made.map((f) => f.id); changed(); },
     createone: () => { const f = makeFrom({ type: 'surface', faces: [...picks] }); picks = []; sel = f ? [f.id] : []; changed(); },
@@ -657,12 +674,6 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     },
     construct: (d) => { sel = [construct(project, possibleConstructions(project, sel)[d.i]).id]; changed(); },
     newchar: (d) => { const two = CHARS[d.kind].two; createChar(d.kind, { features: two ? [sel[0]] : [...sel], features2: two ? [sel[1]] : [], balloon: null }); },
-    delpath: (d) => { project.paths = project.paths.filter((p) => p.id !== d.path); changed(); },
-    twins: (d) => {
-      const f = featureById(project, d.id); const a = shapeOf(groupFor(f)).round;
-      for (const x of twins(f)) { const r = shapeOf(groupFor(x)).round; project.paths = project.paths.filter((p) => p.featureId !== x.id || p.type !== 'circle'); for (const p of pathsOf(f.id).filter((q) => q.type === 'circle')) { const { id, name, featureId, ...rest } = p; addPath(x.id, { ...rest, s: Math.min(r.hi, r.lo + p.s - a.lo) }); } }
-      changed();
-    },
     zoom: (d) => { const faces = rootFaces(project, d.id); if (faces.length) zoomToFaces(faces); },
     delfeature: (d) => { deleteFeatures(d.id ? [d.id] : [...sel]); }, unselectchars: () => { csel = []; render(); },
     drop: (d) => { const c = current(); c[d.key] = c[d.key].filter((x) => x !== d.id); syncLink(c); changed(); },
@@ -679,6 +690,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   };
   function edited(el) {
     const d = el.dataset; const n = Number(el.value); const c = current();
+    if (strategy.edited(el)) return;
     if (el.id === 'mp-find') { query = el.value; render(); return; }
     if (el.id === 'mp-load') { loadFile(el.files[0]); return; }
     if (el.id === 'mp-numbers') { if (el.value) { sel = [construct(project, { op: el.value, from: [], params: Object.fromEntries(Object.entries(OPS[el.value].params).map(([k, [, v]]) => [k, v])) }).id]; changed(); } return; }
@@ -689,11 +701,10 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (d.insert) { if (el.value) { c.expr = `${c.expr || ''}${/[\w)]\s*$/.test(c.expr || '') ? ' + ' : ''}${el.value}`; useCad(c); changed(); } return; }
     if (el.id === 'mp-moves') { showMoves = el.checked; redraw(); return; }
     if (el.id === 'mp-newkind') { if (el.value) createChar(el.value, balloon ? { balloon } : {}); balloon = null; return; }
-    if (d.opt) { project.options[d.opt] = d.opt === 'up' ? el.value : n; changed(); return; }
+    if (d.opt) { project.options[d.opt] = ['up', 'order'].includes(d.opt) ? el.value : n; changed(); return; }
     if (d.fname) { const f = featureById(project, d.fname); const v = el.value.trim(); if (v && !project.features.some((x) => x !== f && x.name === v)) { inFormulas(`${f.name}.`, `${v}.`); f.name = v; } else toast(v ? 'Another feature has that name' : 'A feature needs a name', 'err'); changed(); return; }
     if (d.datum) { const old = Object.keys(project.datums).find((l) => project.datums[l].featureId === d.datum); if (old) setDatum(old, null); if (el.value) setDatum(el.value, d.datum); changed(); return; }
     if (d.param) { if (el.tagName === 'SELECT') featureById(project, d.id).params[d.param] = el.value; else if (el.value !== '' && Number.isFinite(n)) featureById(project, d.id).params[d.param] = n; resync(d.id); changed(); return; }
-    if (d.path) { editPath(project.paths.find((p) => p.id === d.path), d.k, el); return; }
     if (d.addto) { const old = slot; slot = d.addto === 'features2' ? 2 : 1; if (el.value) fill(c, el.value); else slot = old; return; }
     if (d.c && c) {
       const was = c.balloon; const called = charName(c);
@@ -711,15 +722,6 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     for (const c of project.characteristics) if (c.expr) c.expr = c.expr.replace(re, () => to);
   }
   const resync = (id) => { for (const c of project.characteristics) if ([...c.features, ...c.features2].includes(id)) syncLink(c); };
-  function editPath(p, k, el) {
-    const f = featureById(project, p.featureId); const n = Number(el.value);
-    if (k === 'closed') p.closed = el.checked;
-    else if (!Number.isFinite(n) || el.value === '') { render(); return; } else if (k === 'h') {
-      const r = shapeOf(groupFor(f)).round; p.s = Math.max(r.lo, Math.min(r.hi, r.lo + n));
-      if (f.type === 'circle') { f.at.s = p.s; f.geometry = measuredGeometry(mesh(), groupFor(f), 'circle', f.at); }
-    } else p[k] = k === 'count' ? Math.max(1, Math.min(500, Math.round(n))) : k === 'sweep' ? Math.max(1, Math.min(360, n)) : k === 'radius' ? Math.max(0.1, n) : n;
-    changed();
-  }
   async function loadFile(file) { // files from the first version's own Save project button
     try {
       const d = JSON.parse(await file.text()); if (d.project?.version !== 1 || !Array.isArray(d.project.features)) throw new Error('This is not a project file from this app');
@@ -742,6 +744,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       if (c) { csel = []; openChar(cur === c.dataset.char ? null : project.characteristics.find((x) => x.id === c.dataset.char)); }
     });
     root.addEventListener('change', (e) => edited(e.target));
+    root.addEventListener('input', (e) => { if (e.target.dataset.st === 'at') strategy.edited(e.target); });
     new MutationObserver(() => { if (tool && !root.classList.contains('active') && !activeTab()) stop(); }).observe(root, { attributes: true, attributeFilter: ['class'] });
   }
   document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => { stop(); picks = []; render(); }));
@@ -760,7 +763,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     try { const p = await apiJson(`/api/pdf/prefill/${n}`); prefill = p?.found ? { ...p.row, gdt: p.gdt_guess } : null; } catch { /* no balloon table */ }
     if (balloon !== n) return; if (activeTab() !== 'chars') switchTab('chars'); render(); panel.chars.scrollTop = 0;
   }
-  const pathLine = (p, f) => { const g = groupFor(f); const s = g && shapeOf(g); return s ? pathPoints(p.type === 'points' ? p : { ...p, count: p.type === 'curve' ? Math.max(p.pts.length, 2) : 72 }, g, s.round).map((h) => h.p) : []; };
+  const lineOf = (p, f) => { const g = groupFor(f); const s = g && shapeOf(g); return s ? pathLine(p, g, s.round, { patch: s.patch, geometry: f.geometry }) : []; };
   // A balloon was renumbered or deleted (to = null) on the drawing. False when there is nothing to change or the number is taken.
   function setBalloon(from, to = null) {
     const c = project?.characteristics.find((x) => x.balloon === from); if (!c || (to && project.characteristics.some((x) => x !== c && x.balloon === to))) return false;
@@ -769,5 +772,5 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   // Everything made in these panels, as plain JSON. loadData waits for the next refresh and never writes links.
   const saveData = () => (project && projectId === modelId() ? structuredClone(project) : null);
   const loadData = (data) => { pending = data ?? null; };
-  return { click, refresh, select, menu, setBalloon, saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool), resolved: () => (project ? resolveProject(project, pathLine) : null) };
+  return { click, refresh, select, menu, setBalloon, saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool || (activeTab() === 'program' && strategy.tool())), resolved: () => (project ? resolveProject(project, lineOf) : null) };
 }

@@ -55,13 +55,14 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   const group = new THREE.Group();
   scene.add(group);
 
+  let quiet = false; // hidden for a moment, while a measuring path is edited
   function clearGroup() {
     for (const o of [...group.children]) { group.remove(o); o.geometry.dispose(); o.material.dispose(); }
   }
 
   function draw() {
     clearGroup();
-    const on = $('chk-pmi').checked;
+    const on = $('chk-pmi').checked && !quiet;
     const view = views.find((v) => v.id === active);
     const shown = on ? callouts.filter((c) => !c.hidden && (!view || view.items.includes(c.key))) : [];
     for (const isPicked of [false, true]) {
@@ -164,7 +165,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   }
 
   function calloutAt(e) {
-    if (!$('chk-pmi').checked || busy()) return null;
+    if (!$('chk-pmi').checked || quiet || busy()) return null;
     const view = views.find((v) => v.id === active);
     let best = null;
     for (const c of callouts) {
@@ -287,6 +288,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
 
   return {
     refresh,
+    setQuiet(on) { quiet = on; draw(); },
     showView(id) { if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
     setExtra(links) { if (JSON.stringify(links) === JSON.stringify(extra)) return null; extra = links; return refresh(); },
     select(key) { picked = callouts.some((c) => c.key === key) ? key : null; mode = null; draw(); renderBar(); },

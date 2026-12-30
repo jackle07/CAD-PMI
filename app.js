@@ -1720,6 +1720,7 @@ const measureUi = initMeasureUi({
   state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, applyProject, switchTab, quality: () => $('sel-quality').value,
   onChange: () => { measureStore.changed(); showUnballooned(); if (state.pdf) showBalloonBar(); },
   showOnDrawing: (n) => selectBalloon(n, true, false),
+  onQuiet: (on) => pmiView.setQuiet(on),
   showCallout: (c) => { pmiView.showView('all'); pmiView.select(c.balloon ? `b${c.balloon}` : `c${c.id}`); },
 });
 

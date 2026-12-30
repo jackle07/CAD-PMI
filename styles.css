@@ -425,3 +425,7 @@ label.btn:focus-within { outline: 2px solid var(--accent, #3b82f6); outline-offs
 .balloon-bar { bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; cursor: default; }
 .balloon-bar.hidden, .balloon-hint.hidden { display: none; }
 .balloon-bar label { display: inline-flex; align-items: center; gap: 6px; } .balloon-bar label.hidden { display: none; } .balloon-bar .select { width: auto; } .balloon-text { flex: 1 1 220px; } .balloon-text .input { flex: 1; min-width: 90px; } #balloon-note { flex-basis: 100%; }
+.st-list { max-height: 260px; overflow: auto; margin: 6px 0 8px; } .st-list .mp-row { padding: 4px 6px; border-radius: 5px; } .st-list .mp-row:hover { background: #1f2937; }
+.st-no { min-width: 16px; color: var(--muted); text-align: right; } .st-path { margin-top: 6px; } .st-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.st-none { color: var(--amber); }
+#st-at { white-space: nowrap; } #tab-program .mp-warn { margin: 6px 0; }
