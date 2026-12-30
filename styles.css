@@ -389,3 +389,6 @@ html, body {
 .mp-fields.three { grid-template-columns: 1fr 1fr 1fr; }
 .mp-bad { color: var(--red); } .mp-feature > .mp-warn { margin: 6px 0; }
 .mp-frame { display: flex; } .mp-frame .fcf-cell { display: inline-block; min-width: 0; min-height: 0; border: 1px solid var(--border); padding: 1px 6px; font-size: 12px; } .mp-frame .fcf-cell + .fcf-cell { border-left: 0; }
+.mp-found { font-size: 12px; padding: 2px 0; } .mp-mini { width: auto; font-size: 11px; padding: 2px 4px; }
+.mp-sticky { position: sticky; bottom: 0; background: var(--panel, #161b22); padding: 8px 0; }
+.mp-found .mp-grow { flex-direction: row; align-items: center; gap: 6px; }
