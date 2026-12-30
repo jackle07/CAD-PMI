@@ -1912,7 +1912,10 @@ $('form-export').addEventListener('submit', async (e) => {
   try {
     await measureUi.settled?.();
     const pmi = pmiView.exportData();
-    const all = new FormData($('form-export')).get('export-kind') === 'all' && measureUi.resolved();
+    const resolved = measureUi.resolved();
+    // Points, lines, circles and sections only touch their faces, so they do not name them.
+    pmi.names = (resolved?.features || []).filter((f) => !f.constructed && !['point', 'line', 'circle', 'curve', 'section'].includes(f.type)).map(({ name, faces }) => ({ name, faces }));
+    const all = new FormData($('form-export')).get('export-kind') === 'all' && resolved;
     if (all) pmi.geometry = { features: all.features, paths: all.paths };
     const { job_id } = await apiJson('/api/project/export/ap242', {
       method: 'POST',

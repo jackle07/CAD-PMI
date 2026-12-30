@@ -154,7 +154,7 @@ function writeTolerance({ add, pds, mm, datumIds }, t, faces) {
 // Ties a feature to one or more faces of the model.
 function writeAspect(add, pds, faces, single = 'SHAPE_ASPECT') {
   const one = (f, type) => {
-    const sa = add(`${type}('','',#${pds},.T.)`);
+    const sa = add(`${type}(${stepText(f.name || '')},'',#${pds},.T.)`);
     add(`GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#${sa},#${f.rep},#${f.id})`);
     return sa;
   };

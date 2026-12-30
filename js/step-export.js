@@ -1,5 +1,5 @@
 // Adds PMI to the STEP file the user opened, as new entities at its end. The geometry is copied byte for byte.
-import { writePmi } from './pmi-inject.js';
+import { stepText, writePmi } from './pmi-inject.js';
 import { writeFeatures } from './feature-export.js';
 import { writePresentation } from './pmi-present.js';
 
@@ -34,6 +34,19 @@ function partRoot(splitter, { sdr, rep, pds, ctx }, next) {
   return { root, next, lines, edits: [[sdr, `#${sdr}=SHAPE_DEFINITION_REPRESENTATION(#${pds},#${root});`]] };
 }
 
+// The user's feature names on the faces of the part. Programs that list the faces of a file (MiCAT Planner) show a
+// number for a face without a name. A face in several features takes the first name.
+function nameFaces(splitter, features, faceOf) {
+  const names = new Map();
+  for (const { name, faces } of features || []) for (const i of faces) { const f = faceOf(i); if (f && name && !names.has(f.id)) names.set(f.id, name); }
+  const edits = [];
+  for (const [id, name] of names) {
+    const s = splitter.body(id);
+    if (/^ADVANCED_FACE\s*\(\s*'/.test(s)) edits.push([id, `#${id} = ${s.replace(/'(?:[^']|'')*'/, () => stepText(name))};`]);
+  }
+  return { names, edits };
+}
+
 // faceIds[i - 1] is the STEP entity of model face i. Without it, faces are numbered in file order.
 export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, report = () => {}) {
   report(40, 'Adding the PMI to your STEP file...');
@@ -42,8 +55,10 @@ export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, repo
   const { pds, ctx } = splitter.shells[0];
   const part = partRoot(splitter, splitter.shells[0], splitter.maxId + 1);
   const { root } = part;
+  const faceOf = (i) => { const id = order[i - 1]; return id ? { id, rep: homes.get(id) } : null; };
+  const named = nameFaces(splitter, shown?.names, faceOf);
   const pmi = writePmi({ links, extra: shown?.extra, dims: shown?.dims, datums, pds, ctx, root, scale: 1 / unitScale(splitter, ctx), next: part.next,
-    faceOf: (i) => { const id = order[i - 1]; return id ? { id, rep: homes.get(id) } : null; } });
+    faceOf: (i) => { const f = faceOf(i); return f && { ...f, name: named.names.get(f.id) }; } });
 
   pmi.lines.unshift(...part.lines);
 
@@ -64,7 +79,7 @@ export function exportPmi(splitter, { links, datums, faceIds, pmi: shown }, repo
   const chunks = [header.replace(/FILE_SCHEMA\s*\([\s\S]*?\)\s*\)\s*;/, SCHEMA)];
   let at = new TextEncoder().encode(header).length;
   if (at !== header.length) { chunks[0] = Uint8Array.from(chunks[0], (c) => c.charCodeAt(0)); at = header.length; } // keep odd characters as they were
-  const edits = [...part.edits];
+  const edits = [...part.edits, ...named.edits];
   if (protocol) {
     const ref = /#(\d+)\s*\)$/.exec(splitter.body(protocol));
     edits.push([protocol, `#${protocol}=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#${ref[1]});`]);
