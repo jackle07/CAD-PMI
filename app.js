@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createAxes, initLayout } from './js/layout.js';
 import { parseDimension } from './js/balloons.js';
 import { initMeasureUi } from './js/studio-ui.js';
 import { downloadCsv, downloadProject, downloadStep, measureStore, pageUrl, samplePaths, work } from './js/browser-api.js';
@@ -186,9 +187,14 @@ function animate() {
   controls.update();
   // Keep key light softly relative to camera for consistent CAD readability
   keyLight.position.copy(camera.position).add(new THREE.Vector3(0.4, 0.6, 0.5).multiplyScalar(camera.position.length() * 0.35));
+  axes.update();
   renderer.render(scene, camera);
 }
+const axes = createAxes(vpEl, camera);
+axes.set(null);
 animate();
+initLayout({ workspace: document.querySelector('.workspace'), resetButton: $('btn-reset-windows'),
+  panes: { pdf: document.querySelector('.pane-pdf'), cad: document.querySelector('.pane-3d'), side: document.querySelector('.pane-inspector') } });
 
 const COL_BASE = [0.64, 0.69, 0.75];
 const COL_HOVER = [0.13, 0.83, 0.93];
@@ -1718,10 +1724,13 @@ $('form-export').addEventListener('submit', async (e) => {
 // ------------------------------------------------------------------ Measuring paths
 const measureUi = initMeasureUi({
   state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, applyProject, switchTab, quality: () => $('sel-quality').value,
-  onChange: () => { measureStore.changed(); showUnballooned(); if (state.pdf) showBalloonBar(); },
+  onChange: () => { measureStore.changed(); showUnballooned(); showSystem(); if (state.pdf) showBalloonBar(); },
   showOnDrawing: (n) => selectBalloon(n, true, false),
   showCallout: (c) => { pmiView.showView('all'); pmiView.select(c.balloon ? `b${c.balloon}` : `c${c.id}`); },
 });
+
+// The axes in the corner follow the coordinate system in use.
+function showSystem() { axes.set(measureUi.resolved?.()?.systems?.find((s) => s.active && s.frame) || null); }
 
 // ------------------------------------------------------------------ Save and load a project file
 // Hands the features, paths and characteristics to the open model, so that they are saved or kept with it.
@@ -1751,6 +1760,7 @@ async function useCopy({ measure, ...rest }) {
   applyProject(proj);
   await measureUi.refresh();
   showUnballooned();
+  showSystem();
 }
 async function startUndo() { // after a model is opened
   Object.assign(undoLog, { uid: state.model?.uid, past: [], now: null, future: [] });
