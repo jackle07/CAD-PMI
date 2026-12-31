@@ -34,7 +34,7 @@ const MODS = { '': 'None', M: 'Ⓜ Maximum material', L: 'Ⓛ Least material', F
 const LETTERS = [...'ABCDEFGH'];
 const COLOR = { sel: 0xfacc15, path: 0x22d3ee, built: 0xc084fc, ghost: 0xf472b6 };
 
-export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {}, showOnDrawing = null, showCallout = null, onQuiet = null }) { // onQuiet: hide other things on the model while a path is being edited
+export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, zoomToFaces, repaintAllFaces, quality, applyProject, switchTab, remember = false, onChange = () => {}, showOnDrawing = null, showCallout = null, onQuiet = null, onSelectChars = null }) { // onQuiet: hide other things on the model while a path is being edited
   // remember: keep the project in this browser between visits, with save and load buttons in the Program tab. Otherwise the app saves it through saveData and loadData.
   const panel = Object.fromEntries(['features', 'chars', 'program'].map((k) => [k, document.getElementById(`tab-${k}`)]));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -597,6 +597,11 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   window.addEventListener('pointerdown', () => { pressing = true; }, true);
   const released = () => setTimeout(() => { pressing = false; if (late) { late = false; render(); } }, 0);
   window.addEventListener('pointerup', released, true); window.addEventListener('pointercancel', released, true);
+  let told = ''; // the characteristics that were selected last, so that their callouts are selected too
+  function tellChars() {
+    const list = (cur ? [current()] : csel.map((id) => project.characteristics.find((c) => c.id === id))).map((c) => (c.balloon ? `b${c.balloon}` : `c${c.id}`)); const key = list.join();
+    if (key !== told) { told = key; onSelectChars?.(list); }
+  }
   function render() {
     if (pressing) { late = true; return; }
     for (const [k, id] of [['features', 'features-count'], ['characteristics', 'chars-count']]) { const el = document.getElementById(id); if (el) el.textContent = project?.[k].length || 0; }
@@ -605,7 +610,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (!modelId()) { clear(layer); clear(moves); clear(ghost); root.innerHTML = '<span class="muted-xs">Open a STEP model first</span>'; return; }
     if (!state.triRanges) { root.innerHTML = '<span class="muted-xs">Load the model again to use this panel</span>'; return; }
     if (projectId !== modelId()) return; // still opening
-    sel = sel.filter((id) => featureById(project, id)); csel = csel.filter((id) => project.characteristics.some((c) => c.id === id)); if (cur && !current()) cur = null;
+    sel = sel.filter((id) => featureById(project, id)); csel = csel.filter((id) => project.characteristics.some((c) => c.id === id)); if (cur && !current()) cur = null; tellChars();
     const opened = [...root.querySelectorAll('details')].map((d) => d.open); const scroll = root.scrollTop;
     const focus = root.contains(document.activeElement) ? [...root.querySelectorAll('input, select, button')].indexOf(document.activeElement) : -1;
     root.innerHTML = HTML[tab]();

@@ -7,6 +7,7 @@ import { allViews, buildCallouts, pmiViews, to2d, to3d } from './pmi-layout.js';
 
 const COLOR = 0x38bdf8;
 const PICKED = 0xfbbf24;
+const SLANT = 0.3; // below this a callout is seen too much from the side to be read
 const emptyPmi = () => ({ items: {}, views: [], size: 1 });
 
 // Reads face corners, triangles and normals from the displayed mesh.
@@ -69,12 +70,24 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   let geomFor = null;
   let callouts = [];
   let views = [];
-  let active = 'all'; // 'all' or a view id
-  let picked = null; // callout key
+  let active = 'all'; // 'all', 'sel' (only what is selected) or a view id
+  let want = []; // keys that were selected, also when their callout is not there yet
+  let chosen = new Set(); // the selected callouts
+  let picked = null; // the callout that can be edited, when one is selected
   let mode = null; // 'place' or 'add' while waiting for a click on a face
   let drag = null;
   let extra = {}; // characteristics without a balloon number
   let dims = {}; // what each dimension is measured between, by callout key
+  const pick = (keys) => {
+    want = keys;
+    chosen = new Set(keys.filter((k) => callouts.some((c) => c.key === k)));
+    picked = chosen.size === 1 ? [...chosen][0] : null;
+  };
+  const visible = (c) => {
+    if (c.hidden) return false;
+    if (chosen.has(c.key) || active === 'all') return true; // what is selected shows in every view
+    return active !== 'sel' && views.find((v) => v.id === active).items.includes(c.key);
+  };
   const linkOf = (key) => ({ d: state.datums, b: state.links, c: extra })[key[0]][key.slice(1)];
   const group = new THREE.Group();
   scene.add(group);
@@ -92,17 +105,16 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   };
   const eye2 = new THREE.Vector3();
   let turned = '';
-  const sides = () => callouts.map((c) => { const k = facing(c); return Math.abs(k) < 0.09 ? 'e' : k < 0 ? 'b' : 'f'; }).join('');
-  controls.addEventListener('change', () => { if (callouts.length && sides() !== turned) draw(); });
+  const sides = () => callouts.map((c) => { const k = facing(c); return Math.abs(k) < 0.09 ? 'e' : `${k < 0 ? 'b' : 'f'}${Math.abs(k) < SLANT ? 's' : ''}`; }).join('');
+  controls.addEventListener('change', () => { if (!callouts.length || sides() === turned) return; draw(); if (active === 'sel') renderBar(); });
 
   function draw() {
     clearGroup();
     turned = sides();
     const on = $('chk-pmi').checked && !quiet;
-    const view = views.find((v) => v.id === active);
-    const shown = on ? callouts.filter((c) => !c.hidden && (!view || view.items.includes(c.key)) && (c.key === picked || Math.abs(facing(c)) >= 0.09)) : []; // seen edge on it is only a line
+    const shown = on ? callouts.filter((c) => visible(c) && (chosen.has(c.key) || Math.abs(facing(c)) >= 0.09)) : []; // seen edge on it is only a line
     for (const isPicked of [false, true]) {
-      const list = shown.filter((c) => (c.key === picked) === isPicked);
+      const list = shown.filter((c) => chosen.has(c.key) === isPicked);
       if (!list.length) continue;
       const seg = [];
       const tri = [];
@@ -115,6 +127,15 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
           const pts = back && k < c.text.count ? l.map(([a, b]) => [2 * c.text.at[0] - a, b]) : l;
           for (let i = 1; i < pts.length; i++) seg.push(...to3d(c.frame, c.depth, pts[i - 1]), ...to3d(c.frame, c.depth, pts[i]));
         });
+        // The leader belongs to the first line of a block. A line shown without it borrows the leader.
+        const lead = c.head !== c.key && !shown.some((x) => x.key === c.head) && callouts.find((x) => x.key === c.head);
+        for (const l of lead ? lead.lines.slice(lead.text.count) : []) {
+          const side = Math.sign(l[0][0] - lead.text.at[0]);
+          const dx = side * ((c.box[2] - c.box[0]) - (lead.box[2] - lead.box[0])) / 2 + c.text.at[0] - lead.text.at[0];
+          const pts = l.map((q) => (Math.abs(q[1] - lead.text.at[1]) < 1e-6 ? [q[0] + dx, c.text.at[1]] : q)); // it starts at this line instead
+          for (let i = 1; i < pts.length; i++) seg.push(...to3d(c.frame, c.depth, pts[i - 1]), ...to3d(c.frame, c.depth, pts[i]));
+        }
+        for (const t of lead ? lead.tris : []) for (const p of t) tri.push(...to3d(c.frame, c.depth, p));
         for (const t of c.tris) for (const p of t) tri.push(...to3d(c.frame, c.depth, p));
       }
       const color = isPicked ? PICKED : COLOR;
@@ -150,7 +171,23 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       bar.append(b);
     };
     button('all', `All ${callouts.filter((c) => !c.hidden).length}`, 'Show every callout');
+    button('sel', chosen.size > 1 ? `Selected ${chosen.size}` : 'Selected', 'Show only the PMI of the selected balloon or characteristic');
     for (const v of views) button(v.id, `${v.name} ${v.items.length}`, `Turn to this view and show its ${v.items.length} callout(s)`);
+    if (active === 'sel') {
+      const now = callouts.filter((c) => chosen.has(c.key));
+      const note = !want.length ? 'Select a balloon or characteristic' : !now.length ? 'No PMI for this one yet' : now.every((c) => c.hidden) ? 'Its PMI is hidden' : '';
+      if (note) { const s = document.createElement('span'); s.className = 'muted-xs'; s.textContent = note; bar.append(s); }
+      // Seen from the side a callout cannot be read, so offer the view it was made for.
+      const flat = now.length === 1 && !note && Math.abs(facing(now[0])) < SLANT && allViews(pmi).find((v) => v.id === now[0].view);
+      if (flat) {
+        const b = document.createElement('button');
+        b.className = 'btn btn-xs';
+        b.textContent = `Turn to ${flat.name}`;
+        b.title = 'This PMI is seen from the side. Turn the part so that it can be read';
+        b.addEventListener('click', () => flyTo(views.find((v) => v.id === flat.id) || flat));
+        bar.append(b);
+      }
+    }
     $('pmi-bar').classList.toggle('hidden', !state.meshObj);
     $('btn-pmi-del-view').classList.toggle('hidden', !(pmi.views || []).some((v) => v.id === active));
     const hidden = callouts.filter((c) => c.hidden).length;
@@ -158,7 +195,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     $('btn-pmi-unhide').textContent = `Show ${hidden} hidden`;
 
     const c = callouts.find((x) => x.key === picked);
-    $('pmi-edit').classList.toggle('hidden', !c || !$('chk-pmi').checked);
+    $('pmi-edit').classList.toggle('hidden', !c || c.hidden || !$('chk-pmi').checked);
     if (!c) return;
     $('pmi-edit-name').textContent = c.name;
     const sel = $('sel-pmi-view');
@@ -174,8 +211,8 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       callouts = buildCallouts({ links: state.links, extra, dims, datums: state.datums, faces: state.pmiFaces, geom, pmi });
       views = pmiViews(callouts, pmi, geom);
     }
-    if (active !== 'all' && !views.some((v) => v.id === active)) active = 'all';
-    if (picked && !callouts.some((c) => c.key === picked)) picked = null;
+    if (!['all', 'sel'].includes(active) && !views.some((v) => v.id === active)) active = 'all';
+    pick(want);
   }
   function redraw() { layout(); draw(); renderBar(); }
 
@@ -185,7 +222,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     const ids = new Set([...Object.values(state.links), ...Object.values(extra), ...Object.values(state.datums)].flatMap((l) => [...(l.faces || []), ...(l.faces2 || [])]));
     const mesh = state.meshObj;
     if (!mesh) { geom = null; geomFor = null; state.pmiFaces = {}; redraw(); return; }
-    if (geomFor !== mesh) { state.pmiFaces = {}; geom = null; }
+    if (geomFor !== mesh) { state.pmiFaces = {}; geom = null; want = []; }
     const missing = [...ids].filter((i) => !state.pmiFaces[i]);
     const got = missing.length ? await fetchFaces(missing) : {};
     if (state.meshObj !== mesh) return; // another model was opened meanwhile
@@ -198,7 +235,6 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     active = id;
     const v = views.find((x) => x.id === id);
     if (v) flyTo(v);
-    if (v && picked && !v.items.includes(picked)) picked = null;
     draw();
     renderBar();
   }
@@ -216,10 +252,9 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
 
   function calloutAt(e) {
     if (!$('chk-pmi').checked || quiet || busy()) return null;
-    const view = views.find((v) => v.id === active);
     let best = null;
     for (const c of callouts) {
-      if (c.hidden || (view && !view.items.includes(c.key))) continue;
+      if (!visible(c)) continue;
       const hit = pointOnPlane(e, c.frame, c.depth);
       if (!hit) continue;
       const [x, y] = hit.uv;
@@ -249,7 +284,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       const p = pointOnPlane(e, drag.frame, drag.depth);
       if (!p) return;
       drag.moved = true;
-      picked = drag.key;
+      if (picked !== drag.key) pick([drag.key]);
       item(drag.head).view ||= drag.view; // the position belongs to this view
       item(drag.head).text = [drag.at[0] + p.uv[0] - drag.from[0], drag.at[1] + p.uv[1] - drag.from[1]];
       layout();
@@ -282,7 +317,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     controls.enabled = true;
     if (d.moved) commit();
     else {
-      picked = d.key;
+      pick([d.key]);
       draw();
       renderBar();
       onSelect(d.key);
@@ -295,12 +330,13 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   $('btn-pmi-place').addEventListener('click', () => setMode('place'));
   $('btn-pmi-add').addEventListener('click', () => setMode('add'));
   $('btn-pmi-reset').addEventListener('click', () => { delete pmi.items[callouts.find((c) => c.key === picked)?.head]; delete pmi.items[picked]; mode = null; commit(); });
-  $('btn-pmi-hide').addEventListener('click', () => { item(picked).hidden = true; picked = null; commit(); });
+  $('btn-pmi-hide').addEventListener('click', () => { item(picked).hidden = true; pick([]); commit(); });
   $('btn-pmi-unhide').addEventListener('click', () => { Object.values(pmi.items).forEach((i) => delete i.hidden); commit(); });
   $('sel-pmi-view').addEventListener('change', (e) => {
     const it = item(picked);
     it.view = e.target.value;
     delete it.text; // positions belong to the old view's plane
+    if (active === 'sel') { commit(); const v = views.find((x) => x.id === it.view); if (v) flyTo(v); return; }
     active = it.view;
     commit();
     show(it.view);
@@ -326,7 +362,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     up.addScaledVector(n, -up.dot(n)).normalize();
     const now = views.find((v) => v.id === active);
     const id = `v${Date.now().toString(36)}`;
-    pmi.views.push({ id, name, n: round(n), up: round(up), items: (now ? now.items : callouts.filter((c) => !c.hidden).map((c) => c.key)) });
+    pmi.views.push({ id, name, n: round(n), up: round(up), items: (now ? now.items : callouts.filter((c) => !c.hidden && (active !== 'sel' || !chosen.size || chosen.has(c.key))).map((c) => c.key)) });
     $('pmi-view-form').classList.add('hidden');
     active = id;
     commit();
@@ -342,9 +378,10 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   return {
     refresh,
     setQuiet(on) { quiet = on; draw(); },
-    showView(id) { if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
+    // 'Selected' stays on when the part is turned to another side.
+    showView(id) { if (active === 'sel') { const v = views.find((x) => x.id === id); if (v) flyTo(v); return; } if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
     setExtra(links, measured = {}) { if (JSON.stringify([links, measured]) === JSON.stringify([extra, dims])) return null; extra = links; dims = measured; return refresh(); },
-    select(key) { picked = callouts.some((c) => c.key === key) ? key : null; mode = null; draw(); renderBar(); },
+    select(...keys) { pick(keys); mode = null; draw(); renderBar(); },
     // What the AP242 export needs, as plain data.
     exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views, extra, dims }),
     debug: () => ({ callouts, views, pmi }),
