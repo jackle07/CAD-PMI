@@ -1939,6 +1939,7 @@ const measureUi = initMeasureUi({
   onChange: () => { measureStore.changed(); showUnballooned(); showSystem(); if (state.pdf) showBalloonBar(); },
   showOnDrawing: (n) => selectBalloon(n, true, false),
   onQuiet: (on) => pmiView.setQuiet(on),
+  onSelectChars: (keys) => pmiView.select(...keys),
   showCallout: (c) => { pmiView.showView('all'); pmiView.select(c.balloon ? `b${c.balloon}` : `c${c.id}`); },
 });
 
