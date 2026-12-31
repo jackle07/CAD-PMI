@@ -16,6 +16,7 @@ Work in any order. The panel on the right has three steps:
 
 - **Features**: click faces on the model, or place a circle, line, point or curve. Select features to construct others from them: intersections, symmetry, projections, best fits, parallels, perpendiculars, offsets and more. Each picked feature can have its own measuring paths. Any feature can be a datum.
 - **Characteristics**: sizes, distances, angles, X/Y/Z positions and all GD&T types, built on those features. Give one a balloon number, or click a balloon on the drawing first and choose its feature afterwards.
+- **ZEISS points file**: load the points measured in CALYPSO (`.zmp`, saved as text) and the app builds the features that lie on the CAD, with their measuring paths.
 - **Program**: build a DMIS file with the features, paths, constructions and characteristics by name.
 
 The program is not proven on a machine. Moves are checked against the part only, not fixtures, the probe head or the table. The import into GEOPAK and CALYPSO still has to be tested. Older balloon links open as features and characteristics.
