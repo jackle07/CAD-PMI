@@ -12,7 +12,7 @@ import { FORMULA_WORDS } from './formula.js';
 import { createSystems } from './system-ui.js';
 import { sectionChain, spreadOn } from './section.js';
 import { createShowBar } from './show-bar.js';
-import { faceFinder, isStraight, pathsFrom, placeOnCad, readZmp } from './zeiss-points.js';
+import { faceFinder, isStraight, pathsFrom, placeOnCad, pointFit, readZmp } from './zeiss-points.js';
 import { RECIPES } from './recipes.js';
 import { createStrategy, pathTitle } from './strategy-ui.js';
 import { PATHS, isClosed, onPatch, pathCount, pathKinds, pathLine, pathPoints } from './strategy.js';
@@ -102,8 +102,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const id = modelId(); if (!id || !state.triRanges) return false;
     if (projectId !== id || pending !== undefined) {
       const same = projectId === id; // an undo or a loaded project on the open model keeps the view as it is
-      projectId = id; project = newProject(); picks = []; plan = null; balloon = null; found = null; finding = false; zeiss = null; zeissOpen = false; stop(); closeMenu();
-      if (!same) { strategy.reset(); systems.reset(); sel = []; csel = []; cur = null; edit = null; making = null; limit = LONG; shapes.clear(); Object.keys(info).forEach((k) => delete info[k]); }
+      projectId = id; project = newProject(); picks = []; plan = null; balloon = null; found = null; finding = false; zeissOpen = false; stop(); closeMenu();
+      if (!same) { zeiss = null; zeissBack = false; strategy.reset(); systems.reset(); sel = []; csel = []; cur = null; edit = null; making = null; limit = LONG; shapes.clear(); Object.keys(info).forEach((k) => delete info[k]); }
       const given = pending; pending = undefined;
       try { const old = given !== undefined ? given : remember ? JSON.parse(localStorage.getItem(`cad-pmi-project:${fileId()}`) || 'null') : null; if (old?.version === 1) project = { ...newProject(), ...structuredClone(old) }; } catch { /* start clean */ }
     }
@@ -324,7 +324,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     const z = zeiss; const fit = z.items.filter((x) => x.make); const out = z.items.filter((x) => !x.make); const n = fit.filter((x) => x.on).length;
     const what = (x) => { const c = {}; x.item.paths.forEach((q) => { const k = zWord[q.kind]; c[k] = (c[k] || 0) + (q.kind === 'points' ? q.pts.length : 1); }); return `${typeName(x.make.type)}, ${Object.entries(c).map(([k, v]) => `${v} ${k}${v > 1 ? (k === 'helix' ? 'es' : 's') : ''}`).join(', ')}${x.item.paths.every((q) => q.kind === 'points') ? '' : `, ${x.item.count} points`}`; };
     return `<div class="mp-feature on new-box"><b>${esc(z.name)}</b><div class="muted-xs">${fit.length} of ${z.items.length} CALYPSO features lie on this CAD. The app makes the ticked ones, with the measuring paths from the file.</div>
-      ${fit.length < z.items.length / 2 ? `<div class="mp-warn">Most points are not on this CAD. The file counts from the base alignment in CALYPSO. If that is not the CAD system, make a coordinate system with the same origin and axes and choose it here.</div>` : ''}
+      ${fit.length < z.items.length / 2 ? `<div class="mp-warn">Most points are not on this CAD. The file counts from the base alignment in CALYPSO. If that is not the CAD system, make one with the same zero and axes.<br>${button('zeisssys', 'Set up the coordinate system', '', 'btn-primary')}</div>` : ''}
       <div class="mp-fields"><label class="mp-field"><span>The points count from</span><select class="select" data-zeiss="frame">${z.frames.map((f) => `<option value="${f.id}" ${f.id === z.frame.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>${field('data-zeiss="most" min="3" step="1"', z.most, 'Most points on one path')}</div>
       ${fit.length ? `<label class="chk-inline"><input type="checkbox" data-zeiss="all" ${n === fit.length ? 'checked' : ''} /> All</label><div class="st-list z-list">${fit.map((x) => `<div class="mp-row mp-found"><label class="chk-inline mp-grow"><input type="checkbox" data-zeiss="one" data-i="${z.items.indexOf(x)}" ${x.on ? 'checked' : ''} /><span class="mp-icon">${ICON[x.make.type]}</span><span class="mp-grow">${esc(x.item.name)}<br><span class="muted-xs">${what(x)}</span></span></label>${button('zeissshow', 'Show', `data-i="${z.items.indexOf(x)}"`)}</div>`).join('')}</div>` : ''}
       ${out.length || z.bad.length ? `<details><summary>${out.length + z.bad.length} left out</summary>${out.map((x) => `<div class="muted-xs">${esc(x.item.name)}: ${x.why}.</div>`).join('')}${z.bad.map((t) => `<div class="muted-xs">${esc(t)}: its points are not saved as text.</div>`).join('')}</details>` : ''}
@@ -335,6 +335,11 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     zoomToFaces([...x.hits.keys()]);
   }
   async function replaceZeiss() { const say = (t) => { zeissSay = t; const e = document.getElementById('mp-finding'); if (e) e.textContent = t; return new Promise((ok) => { setTimeout(ok, 0); }); }; finding = 'zeiss'; render(); try { await placeZeiss(say); } catch (e) { toast(e.message, 'err'); } finally { finding = false; zeissSay = ''; render(); } }
+  let zeissBack = false; let fitNow = {}; // zeissBack: the system is being made for the file, so its list opens again after it
+  function zeissFit(frame) { // how the points of the file lie in a system that is being edited
+    if (!zeiss || !frame || !zGrid || zGridOf !== mesh()) return null; const key = JSON.stringify(frame); if (fitNow.key !== key || fitNow.of !== zeiss) fitNow = { key, of: zeiss, fit: pointFit(zeiss.all, frame, faceFinder(zGrid, mesh().ranges), zeiss.tol) };
+    return fitNow.fit;
+  }
   function openZeiss() { stop(); picks = []; found = null; showFeatures(); if (zeiss) { zeissOpen = true; replaceZeiss(); } else askZmp(() => { zeissOpen = true; render(); }); }
   // In the measuring strategy of one feature: the points in the file that lie on it.
   function zeissFor(f, other = false) {
@@ -686,7 +691,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       f.geometry = measuredGeometry(mesh(), groupFor(f), f.type, f.at); resync(f.id); changed();
     },
   });
-  const systems = createSystems({ scene, esc, field, button, toast, clear, draw, label, modelSize, project: () => project, changed: () => changed(), render: () => render(), syncLink, stopTool: () => stop(), shape: (f) => { const g = groupFor(f); return g && shapeOf(g); } });
+  const systems = createSystems({ scene, esc, field, button, toast, clear, draw, label, modelSize, project: () => project, changed: () => changed(), render: () => render(), syncLink, stopTool: () => stop(), shape: (f) => { const g = groupFor(f); return g && shapeOf(g); }, pointFit: zeissFit, done: (id) => { if (!zeissBack) return; zeissBack = false; if (id) { zeiss.frameId = id; openZeiss(); } } });
   const card = document.createElement('div'); card.className = 'nominal-card hidden'; renderer.domElement.parentElement.append(card); let folded = false;
   card.addEventListener('click', (e) => { if (e.target.closest('button')) { folded = !folded; showCard(); } });
   function showCard() { // the nominal values of the feature that was chosen last, on the 3D view
@@ -885,7 +890,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     ...strategy.act, ...systems.act, sysfrom: () => { const ids = [...sel]; sel = []; systems.create(ids); }, strategy: (d) => { stop(); if (activeTab() !== 'program') switchTab('program'); strategy.open(d.id); }, draw: (d) => { act.strategy(d); strategy.start(d.kind); },
     stop: () => { stop(); render(); }, finish, undo: () => { pts.pop(); render(); },
     unpick: () => { picks = []; render(); }, unselect: () => { sel = []; render(); },
-    zeissadd: addZeiss, zeissclose: () => { zeissOpen = false; clear(ghost); render(); }, zeissother: () => askZmp(), zeissshow: (d) => showZeiss(zeiss.items[d.i]), 'st-zeiss': (d) => zeissFor(featureById(project, d.id)), 'st-zeissall': openZeiss,
+    zeisssys: () => { zeissOpen = false; zeissBack = true; clear(ghost); systems.create(); }, zeissadd: addZeiss, zeissclose: () => { zeissOpen = false; clear(ghost); render(); }, zeissother: () => askZmp(), zeissshow: (d) => showZeiss(zeiss.items[d.i]), 'st-zeiss': (d) => zeissFor(featureById(project, d.id)), 'st-zeissall': openZeiss,
     find: () => { findAll(); }, addfound: addFound, closefound: () => { found = null; render(); }, more: () => { limit += 500; render(); },
     openfound: (d) => { found.open[d.kind] = !found.open[d.kind]; found.last = null; render(); },
     zoomfound: (d) => { found.last = found.items[d.i]; zoomToFaces(found.items[d.i].faces); }, onlypattern: (d) => { found.items.forEach((x) => { x.on = false; }); found.patterns[d.i].items.forEach((x) => { x.on = true; }); render(); },

@@ -594,8 +594,9 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   const useSystem = (sys, who) => {
     const old = systems.find((x) => x.id === sys.id); if (old) return old.fail ? null : old;
     const out = { id: sys.id, name: sys.name, sys, base: sys.id === project.system }; systems.push(out);
-    try { out.frame = systemFrame(project, sys); out.features = systemFeatures(sys).map(entity); if (out.features.some((f) => !f)) throw new Error('one of its features is not measured'); if (out.features.some((f) => f.kind === 'points')) throw new Error('a curve or free-form surface cannot carry it'); } catch (e) { out.fail = e.message; note('error', who || `Coordinate system ${sys.name}`, `the coordinate system ${sys.name} is not in the program: ${e.message}`); return null; }
-    if (!sys.planar?.featureId) note('warning', `Coordinate system ${sys.name}`, 'it has no feature for the second direction, so the part must be turned the right way by your first alignment'); return out;
+    try { out.frame = systemFrame(project, sys); out.before = systemFrame(project, { ...sys, rotate: [], shift: [0, 0, 0] }); out.features = sys.spatial?.featureId ? systemFeatures(sys).map(entity) : []; if (out.features.some((f) => !f)) throw new Error('one of its features is not measured'); if (out.features.some((f) => f.kind === 'points')) throw new Error('a curve or free-form surface cannot carry it'); } catch (e) { out.fail = e.message; note('error', who || `Coordinate system ${sys.name}`, `the coordinate system ${sys.name} is not in the program: ${e.message}`); return null; }
+    if (!sys.spatial?.featureId) note('warning', `Coordinate system ${sys.name}`, 'it has no datum features, so its place depends fully on the first alignment on the machine');
+    else if (!sys.planar?.featureId) note('warning', `Coordinate system ${sys.name}`, 'it has no feature for the second direction, so the part must be turned the right way by your first alignment'); return out;
   };
   const baseSys = systemById(project, project.system); const base = baseSys ? useSystem(baseSys) : null;
   if (baseSys && !base) throw new Error(`The coordinate system ${baseSys.name} cannot be used: ${systems[0].fail}`);
@@ -808,7 +809,7 @@ export function toDmis(plan, names, partName) {
   const F = (f, i) => (f.kind === 'points' ? `${names.features.get(f)}_P${i + 1}` : names.features.get(f));
   w(`DMISMN/${quote(partName)},04.0`);
   w('$$ Made by CAD PMI Studio. NOT PROVEN ON A MACHINE.');
-  const sysName = new Map(); { const used = new Set(); for (const x of plan.systems) { const b = cleanName(x.name).slice(0, 12) || 'SYS'; let n = b; let i = 1; while (used.has(n)) n = `${b.slice(0, 9)}_${++i}`; used.add(n); sysName.set(x, n); } }
+  const sysName = new Map(); { const used = new Set(['CAD_BASE']); for (const x of plan.systems) { const b = cleanName(x.name).slice(0, 12) || 'SYS'; let n = b; let i = 1; while (used.has(n)) n = `${b.slice(0, 9)}_${++i}`; used.add(n); sysName.set(x, n); } }
   w(plan.base ? `$$ Coordinates are the system ${sysName.get(plan.base)}, in mm.` : '$$ Coordinates are the CAD model system, in mm.');
   w('$$ Set the part alignment to match it first.');
   w('$$ Moves were checked against the part model only, with this stylus:');
@@ -838,16 +839,26 @@ export function toDmis(plan, names, partName) {
   w('$$ --- Measuring path');
   // coordinate systems, with DATDEF for a first feature that is not a datum yet
   const letters = new Set(plan.datums.map((d) => d.dat)); const spare = [...'ZYXWVUTSRQPNMLKJHGFEDCBA'].filter((l) => !letters.has(l)); const labels = new Map(plan.datums.map((d) => [d.feature, d.dat]));
+  const free = plan.systems.some((x) => !x.base && !x.sys.spatial.featureId); if (free && !plan.base) { w('D(CAD_BASE)=TRANS/XORIG,0.0000'); w('SAVE/D(CAD_BASE)'); }
+  const writeFree = (x, D) => { // no datum features: turned and moved from the system the program runs in
+    if (x.base) { w(`${D}=TRANS/XORIG,${num(0, 4)}`); w(`SAVE/${D}`); return; }
+    const from = plan.base?.frame || { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }; const [X, Y, Z] = ['x', 'y', 'z'].map((k) => dirToFrame(from, x.frame[k])); const deg = 180 / Math.PI;
+    const b = -Math.asin(Math.max(-1, Math.min(1, X[2]))); const flat = Math.abs(X[2]) > 1 - 1e-9; const a = flat ? 0 : Math.atan2(X[1], X[0]); const c = flat ? Math.atan2(Y[0] * Math.sign(b), Y[1]) : Math.atan2(Y[2], Z[2]);
+    w(`RECALL/D(${plan.base ? sysName.get(plan.base) : 'CAD_BASE'})`); const lines = [['Z', a], ['Y', b], ['X', c]].filter(([, v]) => Math.abs(v * deg) > 5e-5).map(([k, v]) => `ROTATE/${k}AXIS,${num(v * deg, 4)}`);
+    const go = sub(x.frame.o, from.o); const move = ['x', 'y', 'z'].map((k) => `${k.toUpperCase()}ORIG,${num(dot(go, x.frame[k]), 4)}`); [...lines, `TRANS/${move.join(',')}`].forEach((l) => w(`${D}=${l}`)); w(`SAVE/${D}`);
+  };
   const writeSystem = (x) => {
-    const D = `D(${sysName.get(x)})`; const { sys, frame } = x; const f = (id) => [...plan.features, ...plan.built].find((q) => q.id === id);
+    const D = `D(${sysName.get(x)})`; const { sys, before: frame } = x; const f = (id) => [...plan.features, ...plan.built].find((q) => q.id === id);
     const way = (q, axis) => `${dot(q.axis, frame['xyz'['XYZ'.indexOf(axis[1])]]) < 0 ? '-' : ''}${axis[1]}DIR`; const a = f(sys.spatial.featureId); const s1 = sys.spatial.axis[1];
     w(`$$ --- Coordinate system ${sysName.get(x)}`);
+    if (!sys.spatial.featureId) { writeFree(x, D); return; }
     if (!labels.has(a)) { const l = spare.shift(); labels.set(a, l); w(`DATDEF/FA(${F(a)}),DAT(${l})`); }
     w(`${D}=DATSET/DAT(${labels.get(a)}),${way(a, sys.spatial.axis)}`);
     const b = sys.planar?.featureId && f(sys.planar.featureId); const flat = sys.turn ? null : b;
     if (b) w(`${D}=ROTATE/${s1}AXIS,FA(${F(b)}),${flat ? way(b, sys.planar.axis) : `${dot(b.axis, axisBefore(sys, frame, sys.planar.axis[1])) < 0 ? '-' : ''}${sys.planar.axis[1]}DIR`}`);
     if (sys.turn) w(`${D}=ROTATE/${s1}AXIS,${num(sys.turn, 4)}`);
     const zero = ['x', 'y', 'z'].filter((k) => sys.origin[k]).map((k) => `${k.toUpperCase()}ORIG,FA(${F(f(sys.origin[k]))})`); if (zero.length) w(`${D}=TRANS/${zero.join(',')}`);
+    for (const r of sys.rotate || []) if (Number(r.deg)) w(`${D}=ROTATE/${r.axis}AXIS,${num(Number(r.deg), 4)}`);
     const shift = ['X', 'Y', 'Z'].map((k, i) => [k, Number(sys.shift?.[i]) || 0]).filter(([, v]) => v).map(([k, v]) => `${k}ORIG,${num(v, 4)}`); if (shift.length) w(`${D}=TRANS/${shift.join(',')}`);
     w(`SAVE/${D}`);
   };
