@@ -6,16 +6,13 @@
 //   drawing/<name>.pdf      the drawing as it was opened
 //   view/mesh.bin, meta.json, faces.bin   the 3D view as it was read, so a large model does not have to be read again
 import { datumLabel } from './project-core.js';
+import { through, unzip } from './zip.js';
 
 const PROJECT_VERSION = 1; // raise it when an older app could not read the file correctly
 const APP = 'cad-pmi-studio';
 const enc = new TextEncoder();
 const NOT_OURS = 'This is not a project file from this app';
 const DAMAGED = 'This project file is damaged or not complete';
-
-// Counts the bytes that pass, so that the progress bar can move.
-const counter = (onBytes) => new TransformStream({ transform(chunk, c) { onBytes(chunk.byteLength); c.enqueue(chunk); } });
-const through = (blob, coder, onBytes = () => {}) => new Response(blob.stream().pipeThrough(counter(onBytes)).pipeThrough(coder)).blob();
 
 // A gzip file holds the same compressed data as a zip entry, with the checksum in its last 8 bytes.
 const packed = new Map(); // the CAD does not change between two saves, so it is compressed once
@@ -61,34 +58,6 @@ async function zip(files, onBytes) { // files: [[name, blob, key of a blob that 
   return new Blob([...body, ...list, end], { type: 'application/octet-stream' });
 }
 
-async function unzip(file) { // name -> { size, open(onBytes) }
-  const tail = new DataView(await file.slice(Math.max(0, file.size - 65557)).arrayBuffer());
-  let e = tail.byteLength - 22;
-  while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
-  if (e < 0) throw new Error((await file.slice(0, 2).text()) === 'PK' ? DAMAGED : NOT_OURS);
-  const listAt = tail.getUint32(e + 16, true);
-  const dir = await file.slice(listAt, listAt + tail.getUint32(e + 12, true)).arrayBuffer();
-  const v = new DataView(dir);
-  const out = new Map();
-  for (let p = 0; p + 46 <= v.byteLength && v.getUint32(p, true) === 0x02014b50;) {
-    const [method, crc, packedSize, size] = [v.getUint16(p + 10, true), v.getUint32(p + 16, true), v.getUint32(p + 20, true), v.getUint32(p + 24, true)];
-    const [n, x, c, head] = [v.getUint16(p + 28, true), v.getUint16(p + 30, true), v.getUint16(p + 32, true), v.getUint32(p + 42, true)];
-    out.set(new TextDecoder().decode(new Uint8Array(dir, p + 46, n)), {
-      size,
-      async open(onBytes) {
-        const h = new DataView(await file.slice(head, head + 30).arrayBuffer());
-        const start = head + 30 + h.getUint16(26, true) + h.getUint16(28, true);
-        const data = file.slice(start, start + packedSize);
-        if (method === 0) { onBytes?.(size); return data; }
-        // Read back as gzip, because the browser then checks the checksum too.
-        const gz = new Blob([new Uint8Array([31, 139, 8, 0, 0, 0, 0, 0, 0, 255]), data, new Uint32Array([crc, size])]);
-        return through(gz, new DecompressionStream('gzip'), (k) => onBytes?.((k * size) / Math.max(1, gz.size)));
-      },
-    });
-    p += 46 + n + x + c;
-  }
-  return out;
-}
 
 // p: { model: { key, name, file, quality, mesh, meta, faceIds } | null, drawing: { key, name, file, page } | null, prefill, links, datums, pmi, measure }
 async function writeProject(p, report = () => {}) {
@@ -118,7 +87,7 @@ async function writeProject(p, report = () => {}) {
 const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
 
 async function readProject(file, report = () => {}) {
-  const files = await unzip(file);
+  const files = await unzip(file, { damaged: DAMAGED, other: NOT_OURS });
   if (!files.has('project.json')) throw new Error(NOT_OURS);
   let total = 0;
   files.forEach((f) => { total += f.size; });
