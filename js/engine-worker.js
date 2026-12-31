@@ -111,6 +111,9 @@ async function loadPieces(splitter, quality, report) {
   const faceIds = Uint32Array.from(done.flatMap((p) => p.ids));
   const { buf, meta } = mergeMeshes(done, quality, ((performance.now() - t0) / 1000).toFixed(1));
   meta.unread_faces = left.length;
+  meta.shells = []; // [first face, shell number]
+  let first = 1;
+  for (const p of done) { const n = order.get(p.sh); if (meta.shells.at(-1)?.[1] !== n) meta.shells.push([first, n]); first += p.meta.n_faces; }
   return { buf, meta, faceIds };
 }
 
@@ -135,6 +138,7 @@ self.onmessage = async ({ data }) => {
       ? `Reading an assembly in one step. The bar stays here for up to ${clock(mb * 2.5)}${mb > 80 ? ', and the browser may run out of memory' : ''}...` : m));
     if (cmd === 'load') {
       const { buf, meta } = eng.mesh(quality, report);
+      try { meta.shells = eng.shells(); } catch { /* bodies are then found from the 3D view */ }
       self.postMessage({ id, result: { buf, meta } }, [buf]);
     } else {
       const { text, notes, counts } = eng.exportAp242(links, datums, report);

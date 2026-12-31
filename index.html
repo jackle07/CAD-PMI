@@ -29,6 +29,7 @@
       <div class="toolbar-group">
         <button id="btn-new-project" class="btn btn-primary" title="Clear workspace and start a new project">+ New Project</button>
         <button id="btn-open-modal" class="btn" title="Open a CAD model or a drawing">Open Files</button>
+        <button id="btn-compare" class="btn" title="Compare the open CAD with another version of it, see what changed, then update the model if you want">Compare CAD</button>
         <button id="btn-save-project" class="btn" title="Save the CAD, the drawing and all your work in one file (Ctrl+S)">Save Project<span id="unsaved-dot" class="unsaved-dot hidden" title="You have unsaved work"></span></button>
         <label class="btn" title="Continue from a project file you saved before">Load Project<input id="inp-load-project" type="file" accept=".cadpmi,.json" class="visually-hidden" /></label>
         <button id="btn-undo" class="btn btn-icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
@@ -109,6 +110,7 @@
             <button class="btn btn-xs" data-view="top">Top</button>
             <button class="btn btn-xs" data-view="right">Right</button>
             <button id="btn-3d-fit" class="btn btn-xs">Fit</button>
+            <button id="btn-fixture" class="btn btn-xs hidden" title="Show or hide the faces that belong to the fixture"></button>
             <label class="chk-inline"><input id="chk-edges" type="checkbox" checked /> Edges</label>
             <label class="chk-inline hidden"><input id="chk-pick-to" type="checkbox" /> Pick TO</label>
           </div>
@@ -454,6 +456,21 @@
         </div>
       </div>
     </form>
+  </div>
+
+  <!-- A CAD file opened while there is work on another one -->
+  <div id="modal-newcad" class="modal-backdrop hidden" role="dialog" aria-labelledby="newcad-title">
+    <div class="modal modal-small">
+      <div class="modal-header"><h3 id="newcad-title">Is this a new version of the same part?</h3></div>
+      <div class="modal-body">
+        <p>You have work on <b id="newcad-old"></b>. Compare it with <b id="newcad-new"></b> to see what changed and take your features, paths, characteristics and balloons along.</p>
+        <div class="field-row unsaved-actions">
+          <button id="btn-newcad-cancel" class="btn">Cancel</button>
+          <button id="btn-newcad-other" class="btn">Open as another part</button>
+          <button id="btn-newcad-compare" class="btn btn-primary">Compare and update</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Unsaved work -->

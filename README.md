@@ -19,7 +19,19 @@ Work in any order. The panel on the right has three steps:
 - **ZEISS points file**: load the points measured in CALYPSO (`.zmp`, saved as text) and the app builds the features that lie on the CAD, with their measuring paths.
 - **Program**: build a DMIS file with the features, paths, constructions and characteristics by name.
 
-The program is not proven on a machine. Moves are checked against the part only, not fixtures, the probe head or the table. The import into GEOPAK and CALYPSO still has to be tested. Older balloon links open as features and characteristics.
+The program is not proven on a machine. Moves are checked against the open CAD only, with its fixture if there is one, not the probe head or the table. The import into GEOPAK and CALYPSO still has to be tested. Older balloon links open as features and characteristics.
+
+## Compare CAD and update the model
+
+**Compare CAD** reads another version of the part next to the open one and shows what changed, side by side or on top of each other. Nothing in the project changes until you press **Update the model**.
+
+- **CAD changes**: holes, planes, slots and other surfaces that are new, removed, moved or have another size.
+- **Your work**: what happens to each feature, measuring path, characteristic and coordinate system. Balloons, datums, callouts and the drawing are kept. A nominal only changes where you tick it. For a feature that is not found you can click its face in the new CAD, keep it marked as missing, or remove it.
+- **Part on a fixture**: the part is found also where it is turned or moved. Bodies that do not belong to the part are marked as fixture. They are darker in the 3D view, can be hidden, are left out of the automatic feature search and are included in the collision check of the program. X, Y and Z can still be counted from the zero of the old CAD.
+- When the part looks alike in more than one position, choose the right one in the list. The app cannot know it.
+- After an update you can go back to the earlier CAD for as long as the page is open. The project file keeps the newest CAD and the list of updates.
+
+Faces are matched by shape and place, so other face numbers or faces cut differently by another CAD system are not reported as changes. Free-form faces are compared through the 3D view, so changes smaller than its accuracy are not found there.
 
 ## Links from the laptop app
 

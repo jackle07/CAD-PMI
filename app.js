@@ -5,8 +5,9 @@ import { showMenu } from './js/context-menu.js';
 import { BALLOON_COLORS, balloonSize, numberSize, parseDimension } from './js/balloons.js';
 import { calloutKey } from './js/project-model.js';
 import { initMeasureUi } from './js/studio-ui.js';
-import { downloadCsv, downloadProject, downloadStep, measureStore, pageUrl, samplePaths, work } from './js/browser-api.js';
+import { cadVersions, downloadCsv, downloadProject, downloadStep, measureStore, pageUrl, samplePaths, work } from './js/browser-api.js';
 import { createPmiView } from './js/pmi-view.js';
+import { createCompareUi } from './js/compare-ui.js';
 
 // ------------------------------------------------------------------ App State
 const state = {
@@ -26,6 +27,8 @@ const state = {
   hoverFace: 0,
   coaxFaces: [],
   coaxHighlight: new Set(),
+  fixture: new Set(),          // faces that are not part of the part: a fixture, clamps
+  fixtureHidden: false,
   meshObj: null,
   edgeObj: null,
   meshVersion: 1,
@@ -199,6 +202,7 @@ initLayout({ workspace: document.querySelector('.workspace'), resetButton: $('bt
   panes: { pdf: document.querySelector('.pane-pdf'), cad: document.querySelector('.pane-3d'), side: document.querySelector('.pane-inspector') } });
 
 const COL_BASE = [0.64, 0.69, 0.75];
+const COL_FIXTURE = [0.34, 0.41, 0.5];
 const COL_HOVER = [0.13, 0.83, 0.93];
 const COL_PICK = [0.94, 0.27, 0.27];
 const COL_TO = [0.08, 0.78, 0.72];
@@ -231,7 +235,7 @@ function paintFace(faceId, rgb, isBase = false) {
   const ranges = state.faceVertexRanges.get(faceId);
   if (!ranges) return;
   const colAttr = state.meshObj.geometry.getAttribute('color');
-  const word = colorWord(rgb);
+  const word = isHidden(faceId) ? 0 : colorWord(rgb); // see-through vertices are not drawn
   for (const [start, count] of ranges) {
     state.colorWords.fill(word, start, start + count);
     colAttr.addUpdateRange(start * 4, count * 4); // send only this face to the graphics card, not the whole part
@@ -240,6 +244,9 @@ function paintFace(faceId, rgb, isBase = false) {
   if (isBase) state.paintedFaces.delete(faceId);
   else state.paintedFaces.add(faceId);
 }
+
+const isHidden = (fid) => state.fixtureHidden && state.fixture.has(fid);
+const baseColor = (fid) => (state.fixture.has(fid) ? COL_FIXTURE : COL_BASE);
 
 function faceColorFor(fid) {
   if (state.picked.has(fid)) return COL_PICK;
@@ -252,7 +259,7 @@ function faceColorFor(fid) {
 function refreshFaceColor(fid) {
   if (!fid) return;
   const c = faceColorFor(fid);
-  paintFace(fid, c || COL_BASE, !c);
+  paintFace(fid, c || baseColor(fid), !c);
 }
 
 function repaintAllFaces() {
@@ -393,20 +400,29 @@ async function loadMeshBinary() {
     roughness: 0.48,
     side: THREE.DoubleSide,
   });
+  mat.alphaTest = 0.5; // for faces that are hidden
   state.meshObj = new THREE.Mesh(geom, mat);
+  state.meshObj.raycast = function raycast(caster, out) { // clicks go through hidden faces
+    if (!state.fixtureHidden) { THREE.Mesh.prototype.raycast.call(this, caster, out); return; }
+    const all = [];
+    THREE.Mesh.prototype.raycast.call(this, caster, all);
+    out.push(...all.filter((h) => !isHidden(lookupFaceByTriIndex(h.faceIndex))));
+  };
+  state.fixture = new Set(state.model.fixture);
+  state.fixtureHidden = false;
   scene.add(state.meshObj);
 
   // Crisp crease edges (skip on massive meshes to stay buttery smooth)
   if (nTris < 200000) {
-    const eg = new THREE.EdgesGeometry(geom, 24);
     const em = new THREE.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.55 });
-    state.edgeObj = new THREE.LineSegments(eg, em);
+    state.edgeObj = new THREE.LineSegments(new THREE.EdgesGeometry(geom, 24), em);
     state.edgeObj.visible = $('chk-edges').checked;
     scene.add(state.edgeObj);
   } else {
     state.edgeObj = null;
   }
 
+  showFixture(true);
   $('cad-empty').classList.add('hidden');
   fitModel('iso');
 
@@ -420,10 +436,43 @@ async function loadMeshBinary() {
     `${meta.cached ? 'cached' : `meshed in ${meta.timings?.total_s || '?'}s`} · ${dt}s`;
 }
 
+// The faces of the part, or all of them, as a geometry with the same corners.
+function partGeometry() {
+  const g = state.meshObj.geometry;
+  if (!state.fixtureHidden || !state.triRanges) return g;
+  const all = g.index.array;
+  const idx = [];
+  for (const r of state.triRanges) if (!state.fixture.has(r.fid)) for (let i = r.startTri * 3; i < r.endTri * 3; i++) idx.push(all[i]);
+  const part = new THREE.BufferGeometry();
+  part.setAttribute('position', g.getAttribute('position'));
+  part.setIndex(idx);
+  return part;
+}
+function showFixture(on) {
+  const change = state.fixtureHidden === on;
+  state.fixtureHidden = !on;
+  for (const f of state.fixture) refreshFaceColor(f);
+  state.meshObj.geometry.getAttribute('color').clearUpdateRanges(); // send all at once
+  if (change && state.edgeObj) {
+    state.edgeObj.geometry.dispose();
+    state.edgeObj.geometry = new THREE.EdgesGeometry(partGeometry(), 24);
+  }
+  $('btn-fixture').classList.toggle('hidden', !state.fixture.size);
+  $('btn-fixture').textContent = on ? 'Hide fixture' : 'Show fixture';
+}
+$('btn-fixture').addEventListener('click', () => showFixture(state.fixtureHidden));
+
 // view: a name, or { n, up, target, width, height } to frame a PMI view.
 function fitModel(view = 'iso') {
   if (!state.meshObj) return;
-  const sphere = state.meshObj.geometry.boundingSphere;
+  let sphere = state.meshObj.geometry.boundingSphere;
+  if (state.fixtureHidden) {
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3();
+    const pos = state.meshObj.geometry.getAttribute('position');
+    for (const [fid, list] of state.faceVertexRanges) if (!state.fixture.has(fid)) for (const [start, n] of list) for (let i = start; i < start + n; i++) box.expandByPoint(p.fromBufferAttribute(pos, i));
+    if (!box.isEmpty()) sphere = box.getBoundingSphere(new THREE.Sphere());
+  }
   const c = view.target ? new THREE.Vector3(...view.target) : sphere.center.clone();
   const r = Math.max(sphere.radius, 1);
   const vFov = THREE.MathUtils.degToRad(camera.fov);
@@ -1603,6 +1652,8 @@ function clearModelView() {
     state.edgeObj = null;
   }
   state.model = null;
+  state.fixture = new Set();
+  $('btn-fixture').classList.add('hidden');
   state.faceIdsArr = null;
   state.faceVertexRanges = new Map();
   state.picked.clear();
@@ -1795,7 +1846,7 @@ async function refreshWorkspaceModal() {
   });
 }
 
-async function loadStep(path) {
+async function loadStep(path, quiet = false) {
   $('modal-files').classList.add('hidden');
   const quality = $('sel-quality').value;
   try {
@@ -1819,7 +1870,7 @@ async function loadStep(path) {
     renderPickedChips();
     await startUndo();
     setStatus(`${info.name} (${info.n_faces} faces${info.cached ? ', cached' : ''})`);
-    toast(`Loaded ${info.name} in ${info.cached ? 'cache' : `${info.timings?.total_s}s`}`, 'ok');
+    if (!quiet) toast(`Loaded ${info.name} in ${info.cached ? 'cache' : `${info.timings?.total_s}s`}`, 'ok');
     if (info.unread_faces) toast(`${info.unread_faces} faces could not be read and are missing from the view`, 'err');
   } catch (e) {
     hideProgress();
@@ -1879,6 +1930,9 @@ $('inp-upload-step').addEventListener('change', async (e) => {
   e.target.value = '';
   if (!f) return;
   if (openedElsewhere(f)) return;
+  const how = await sameOrOther(f);
+  if (how === 'cancel') return;
+  if (how === 'compare') { compareUi.open(f); return; }
   const fd = new FormData();
   fd.append('file', f);
   try {
@@ -1970,6 +2024,35 @@ const measureUi = initMeasureUi({
   },
   showCallout: (c) => { pmiView.showView('all'); pmiView.select(calloutKey(characteristics(), c)); },
 });
+
+// ------------------------------------------------------------------ Compare with another version of the CAD
+const compareUi = createCompareUi({
+  versions: cadVersions, before: keepMeasure, toast,
+  use: async (path, done) => { // opens the other version, with the work that was taken along
+    const uid = state.model?.uid;
+    await loadStep(path, Boolean(done));
+    if (!done || state.model?.uid === uid) return;
+    const say = [done.stay && `${done.stay} feature${done.stay === 1 ? '' : 's'} taken along`, done.lost && `${done.lost} not found and marked in the list`, done.check && `${done.check} characteristic${done.check === 1 ? '' : 's'} to check`].filter(Boolean).join(', ');
+    toast(`Updated to ${done.name}${say ? `: ${say}` : ''}`, done.lost || done.check ? 'info' : 'ok');
+  },
+});
+$('btn-compare').addEventListener('click', () => { if (!activeJobId) compareUi.open(); });
+async function sameOrOther(file) { // asked when a CAD file is opened while there is work on another one
+  await keepMeasure();
+  if (!state.model || !cadVersions.hasWork()) return 'other';
+  $('modal-files').classList.add('hidden');
+  $('newcad-old').textContent = state.model.name;
+  $('newcad-new').textContent = file.name;
+  return new Promise((resolve) => {
+    const box = $('modal-newcad');
+    const answer = (kind) => { box.classList.add('hidden'); document.removeEventListener('keydown', onKey); resolve(kind); };
+    const onKey = (e) => { if (e.key === 'Escape') answer('cancel'); };
+    document.addEventListener('keydown', onKey);
+    for (const kind of ['compare', 'other', 'cancel']) $(`btn-newcad-${kind}`).onclick = () => answer(kind);
+    box.classList.remove('hidden');
+    $('btn-newcad-compare').focus();
+  });
+}
 
 // The axes in the corner follow the coordinate system in use.
 function showSystem() { axes.set(measureUi.resolved?.()?.systems?.find((s) => s.active && s.frame) || null); }
