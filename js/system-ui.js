@@ -34,14 +34,20 @@ export function createSystems(ctx) {
   const tryBuild = (s) => { try { build(s); } catch (e) { toast(e.message, 'err'); } };
   function create(refs = []) {
     const p = P(); p.systems ||= []; let i = 1; while (p.systems.some((x) => x.name === `System_${i}`)) i++;
-    const s = { id: newId(p, 'S'), name: `System_${i}`, refs: [0, 1, 2].map((k) => refs[k] || ''), spatial: { featureId: '', axis: '+Z' }, planar: { featureId: '', axis: '+X' }, origin: { x: '', y: '', z: '' }, shift: [0, 0, 0], turn: 0 };
-    p.systems.push(s); editing = s.id; if (refs.length) tryBuild(s); if (refs.length && frameOf(s).frame) { follow(() => { p.system = s.id; }); return; } slot = refs.length ? null : 'ref0'; ctx.changed();
+    const s = { id: newId(p, 'S'), name: `System_${i}`, refs: [0, 1, 2].map((k) => refs[k] || ''), spatial: { featureId: '', axis: '+Z' }, planar: { featureId: '', axis: '+X' }, origin: { x: '', y: '', z: '' }, shift: [0, 0, 0], rotate: [], turn: 0 };
+    p.systems.push(s); editing = s.id; if (refs.length) tryBuild(s); slot = refs.length ? null : 'ref0'; if (frameOf(s).frame) follow(() => { p.system = s.id; }); else ctx.changed();
   }
   function setRef(k, id) {
     const s = cur(); if (id && s.refs.some((x, i) => x === id && i !== k)) { toast('This feature is already one of the datums', 'err'); return; } if (id && k === 0 && !SYSTEM_DIR.includes(geo(id)?.kind)) { toast('The primary datum has to be a plane or an axis', 'err'); return; }
-    const first = P().system !== s.id && !frameOf(s).frame; s.refs[k] = id; slot = id && k < 2 && !s.refs[k + 1] ? `ref${k + 1}` : null;
-    follow(() => { tryBuild(s); if (first && frameOf(s).frame) P().system = s.id; });
+    s.refs[k] = id; slot = id && k < 2 && !s.refs[k + 1] ? `ref${k + 1}` : null;
+    follow(() => tryBuild(s));
   }
+  // Turns the axes about their zero. The zero stays where it is on the part.
+  function rotate(change) {
+    const s = cur(); s.rotate ||= []; const was = frameOf(s).frame;
+    follow(() => { change(s.rotate); s.rotate = s.rotate.filter((r) => r.deg); if (!s.shift.some(Number)) return; s.shift = [0, 0, 0]; const now = frameOf(s).frame; if (was && now) s.shift = toFrame(now, was.o).map((v) => Math.round(v * 1e4) / 1e4 || 0); });
+  }
+  const turned = (v) => { const d = ((v % 360) + 360) % 360; return Math.round((d > 180 ? d - 360 : d) * 1e6) / 1e6; };
   function picked(f, hit) { // a click on the model or in the list while something is being chosen
     const s = cur(); if (!s) { slot = null; return; }
     if (slot === 'spot') { if (!hit) return; const { frame, error } = frameOf(s); if (!frame) { toast(error, 'err'); return; } const d = toFrame(frame, hit.p); slot = null; follow(() => { s.shift = d.map((v, k) => Math.round(((Number(s.shift[k]) || 0) + v) * 1e4) / 1e4); }); return; }
@@ -64,28 +70,38 @@ export function createSystems(ctx) {
     showMenu(b.left, b.bottom + 2, [{ label: 'CAD system', checked: !used, run: () => choose(null) }, ...(p.systems || []).map((x) => ({ label: x.name, checked: x === used, run: () => choose(x.id) })), '-',
       used && { label: `Edit ${used.name}`, icon: '✎', run: () => act['sys-edit']({ id: used.id }) }, { label: 'New coordinate system', icon: '+', run: () => act['sys-new']() }, letters.length && { label: `New from datum ${letters.join(', ')}`, run: () => act['sys-datums']() }]);
   }
+  function rotateHtml(s) {
+    const fit = ctx.pointFit?.(frameOf(s).frame); const all = fit ? fit.on.length + fit.off.length : 0;
+    return `<div class="label mt-sm">Rotate</div><div class="mp-tools">${['X', 'Y', 'Z'].map((a, i) => button('sys-rot', `<b style="color:${CSS[i]}">${a}</b> +90°`, `data-axis="${a}" title="Turn the system 90° about its ${a} axis"`)).join('')}</div>
+      ${(s.rotate || []).map((r, i) => `<div class="field-row sys-zero"><span class="muted-xs">${i + 1}.</span><select class="select" data-sys="rotaxis${i}" aria-label="Axis of rotation ${i + 1}">${['X', 'Y', 'Z'].map((a) => `<option value="${a}" ${a === r.axis ? 'selected' : ''}>About ${a}</option>`).join('')}</select><input class="input input-xs" type="number" step="any" data-sys="rot${i}" value="${r.deg}" aria-label="Angle of rotation ${i + 1}" title="Counterclockwise when the axis points at you" /><span>°</span>${button('sys-rotdel', '✕', `data-i="${i}" title="Remove this rotation" aria-label="Remove rotation ${i + 1}"`)}</div>`).join('')}
+      ${s.rotate?.length > 1 ? '<div class="muted-xs">Done in this order. Each one turns about the axes as they are by then.</div>' : ''}
+      ${all ? `<div class="${fit.on.length < all * 0.7 ? 'mp-warn' : 'muted-xs mt-sm'}">${Math.round((100 * fit.on.length) / all)}% of the ZEISS points lie on the CAD. They are shown on the model: green on it, orange off it.</div>` : ''}`;
+  }
   function editor(s) {
     const { frame, error } = frameOf(s); const has = s.refs?.some(Boolean); const refs = s.refs || ['', '', ''];
     return `<div class="mp-feature on sys-box"><div class="mp-fields">${field('data-sys="name" maxlength="32"', s.name, 'Name', 'text')}<div class="field-row sys-end">${button('sys-done', 'Done', '', 'btn-primary')}${button('sys-del', 'Delete', '', 'btn-danger')}</div></div>
       ${ROLE.map((t, k) => `<label class="mp-field"><span title="${HELP[k]}">${t} datum</span><span class="field-row"><select class="select" data-sys="ref${k}">${list(k ? SYSTEM_ZERO : SYSTEM_DIR, refs[k], 'None')}</select>${pickButton(`ref${k}`)}</span></label>${slot === `ref${k}` ? `<div class="muted-xs">${HELP[k]}</div>` : ''}`).join('')}
       ${twoHoles(s) ? `<label class="chk-inline"><input type="checkbox" data-sys="line" ${s.line ? 'checked' : ''} /> Turn the part by the line between ${esc(nameOf(refs[1]))} and ${esc(nameOf(refs[2]))}</label><div class="muted-xs">${s.line ? 'The line is in your feature list.' : 'This adds the line, and circles for it if they are needed, to your feature list.'}</div>` : ''}
       ${has && error ? `<div class="mp-warn">${esc(error)}.</div>` : ''}
-      ${!has ? '' : `<div class="label mt-sm">Zero point</div>${['x', 'y', 'z'].map((k, i) => `<div class="field-row sys-zero"><b style="color:${CSS[i]}">${k.toUpperCase()}</b><select class="select" data-sys="zero-${k}" aria-label="Zero of ${k.toUpperCase()}">${list(SYSTEM_ZERO, s.origin?.[k] || '', 'CAD zero')}</select>${pickButton(k)}<input class="input input-xs" type="number" step="any" data-sys="shift${i}" value="${Number(s.shift?.[i]) || 0}" title="Moved by this many mm along ${k.toUpperCase()}" aria-label="Offset ${k.toUpperCase()}" /></div>`).join('')}
+      ${rotateHtml(s)}
+      ${`<div class="label mt-sm">Zero point</div>${['x', 'y', 'z'].map((k, i) => `<div class="field-row sys-zero"><b style="color:${CSS[i]}">${k.toUpperCase()}</b><select class="select" data-sys="zero-${k}" aria-label="Zero of ${k.toUpperCase()}">${list(SYSTEM_ZERO, s.origin?.[k] || '', 'CAD zero')}</select>${pickButton(k)}<input class="input input-xs" type="number" step="any" data-sys="shift${i}" value="${Number(s.shift?.[i]) || 0}" title="Moved by this many mm along ${k.toUpperCase()}" aria-label="Offset ${k.toUpperCase()}" /></div>`).join('')}
         <div class="mp-tools mt-sm">${button('sys-pick', slot === 'zero' ? 'Click the feature...' : 'Zero on a feature', 'data-slot="zero"', slot === 'zero' ? 'btn-primary' : '')}${button('sys-pick', slot === 'spot' ? 'Click the place...' : 'Zero anywhere on the CAD', 'data-slot="spot"', slot === 'spot' ? 'btn-primary' : '')}</div>
-        <details><summary>Directions</summary><div class="mp-fields"><label class="mp-field"><span>${esc(nameOf(s.spatial.featureId))} points to</span><select class="select" data-sys="axis1">${AXES.map((a) => `<option ${a === s.spatial.axis ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
-          ${s.planar.featureId ? `<label class="mp-field"><span>${esc(nameOf(s.planar.featureId))} points to</span><select class="select" data-sys="axis2">${AXES.filter((a) => a[1] !== s.spatial.axis[1]).map((a) => `<option ${a === s.planar.axis ? 'selected' : ''}>${a}</option>`).join('')}</select></label>` : ''}${field('data-sys="turn"', s.turn || 0, `Turned around ${s.spatial.axis[1]} by °`)}</div></details>
-        ${frame ? `<div class="muted-xs">Zero is at CAD ${frame.o.map(n3).join(', ')}.${s.planar.featureId ? '' : ' Without a second direction, X and Y stay as in the CAD.'}</div>` : ''}`}</div>`;
+        ${!has ? '' : `<details><summary>Directions</summary><div class="mp-fields"><label class="mp-field"><span>${esc(nameOf(s.spatial.featureId))} points to</span><select class="select" data-sys="axis1">${AXES.map((a) => `<option ${a === s.spatial.axis ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+          ${s.planar.featureId ? `<label class="mp-field"><span>${esc(nameOf(s.planar.featureId))} points to</span><select class="select" data-sys="axis2">${AXES.filter((a) => a[1] !== s.spatial.axis[1]).map((a) => `<option ${a === s.planar.axis ? 'selected' : ''}>${a}</option>`).join('')}</select></label>` : ''}${s.turn ? field('data-sys="turn"', s.turn, `Turned around ${s.spatial.axis[1]} by °`) : ''}</div></details>`}
+        ${frame ? `<div class="muted-xs">Zero is at CAD ${frame.o.map(n3).join(', ')}.${s.planar.featureId || !has ? '' : ' Without a second direction, X and Y stay as in the CAD.'}</div>` : ''}`}</div>`;
   }
   const act = {
-    'sys-menu': openMenu, 'sys-new': () => create(), 'sys-datums': () => create(Object.keys(P().datums).sort().slice(0, 3).map((l) => P().datums[l].featureId)), 'sys-edit': (d) => { const s = systemById(P(), d.id); s.refs ||= [s.spatial.featureId, s.planar.featureId, ''].map((x) => x || ''); editing = d.id; slot = null; ctx.render(); }, 'sys-done': () => { editing = null; slot = null; ctx.render(); },
+    'sys-menu': openMenu, 'sys-new': () => create(), 'sys-datums': () => create(Object.keys(P().datums).sort().slice(0, 3).map((l) => P().datums[l].featureId)), 'sys-edit': (d) => { const s = systemById(P(), d.id); s.refs ||= [s.spatial.featureId, s.planar.featureId, ''].map((x) => x || ''); editing = d.id; slot = null; ctx.render(); }, 'sys-done': () => { const id = editing; editing = null; slot = null; ctx.render(); ctx.done?.(id); },
+    'sys-rot': (d) => rotate((l) => { const last = l[l.length - 1]; if (last?.axis === d.axis) last.deg = turned(last.deg + 90); else l.push({ axis: d.axis, deg: 90 }); }), 'sys-rotdel': (d) => rotate((l) => l.splice(d.i, 1)),
     'sys-pick': (d) => { slot = slot === d.slot ? null : d.slot; ctx.stopTool(); ctx.render(); },
-    'sys-del': () => { const s = cur(); const own = P().characteristics.filter((c) => c.system === s.id); if (own.length) { toast(`${own.length} characteristic(s) are reported in it`, 'err'); return; } editing = null; slot = null; follow(() => { P().systems = P().systems.filter((x) => x !== s); if (P().system === s.id) P().system = null; }); },
+    'sys-del': () => { const s = cur(); const own = P().characteristics.filter((c) => c.system === s.id); if (own.length) { toast(`${own.length} characteristic(s) are reported in it`, 'err'); return; } editing = null; slot = null; ctx.done?.(null); follow(() => { P().systems = P().systems.filter((x) => x !== s); if (P().system === s.id) P().system = null; }); },
   };
   function edited(el) {
     const k = el.dataset.sys; if (!k) return false; const s = cur(); const v = Number(el.value); const num = el.value !== '' && Number.isFinite(v);
     if (!s) return true;
     if (k === 'line') { follow(() => { s.line = el.checked; tryBuild(s); }); return true; }
     if (k === 'name') { const t = el.value.trim(); if (t && !P().systems.some((x) => x !== s && x.name === t)) s.name = t; ctx.changed(); } else if (k.startsWith('ref')) setRef(Number(k[3]), el.value);
+    else if (k.startsWith('rotaxis')) rotate((l) => { l[k.slice(7)].axis = el.value; }); else if (k.startsWith('rot')) { if (num) rotate((l) => { l[k.slice(3)].deg = turned(v); }); else ctx.render(); }
     else if (k.startsWith('zero-')) follow(() => { s.origin[k[5]] = el.value; }); else if (k.startsWith('shift')) { if (num) follow(() => { s.shift[k[5]] = v; }); else ctx.render(); } else if (k === 'turn') { if (num) follow(() => { s.turn = v; }); else ctx.render(); }
     else if (k === 'axis1') follow(() => { s.spatial.axis = el.value; if (s.planar.axis[1] === el.value[1]) s.planar.axis = AXES.find((a) => a[1] !== el.value[1] && a[0] === '+'); }); else if (k === 'axis2') follow(() => { s.planar.axis = el.value; });
     return true;
@@ -95,6 +111,7 @@ export function createSystems(ctx) {
   function redraw(shown = true) { // while a system is edited it is always shown
     ctx.clear(layer); const p = P(); if (!p || (!shown && !cur())) return; const s = cur() || (p.system ? systemById(p, p.system) : null); const { frame } = s ? frameOf(s) : {}; if (!frame) return; 
     // Small arrows that keep their size on the screen at any zoom, with the letter right at the tip.
+    if (cur()) { const fit = ctx.pointFit?.(frame); if (fit) { ctx.draw(layer, fit.on, 0x4ade80, { line: false, size: 5 }); ctx.draw(layer, fit.off, 0xfb923c, { line: false, size: 5 }); } }
     const root = new THREE.Group(); root.position.set(...frame.o); layer.add(root);
     const fit = (renderer, sc, cam) => { const h = renderer.domElement.clientHeight || 1; const px = cam.isPerspectiveCamera ? (2 * Math.abs(root.position.clone().applyMatrix4(cam.matrixWorldInverse).z) * Math.tan((cam.fov * Math.PI) / 360)) / cam.zoom / h : (cam.top - cam.bottom) / cam.zoom / h; const k = px * AXIS_PX; if (Math.abs(root.scale.x - k) > k * 1e-4) { root.scale.setScalar(k); root.updateMatrixWorld(true); } };
     const keep = (x) => { x.renderOrder = 13; x.raycast = () => {}; x.frustumCulled = false; x.onBeforeRender = fit; root.add(x); return x; }; const look = { depthTest: false, transparent: true };

@@ -322,7 +322,8 @@ export function rootFaces(project, id) { // the CAD faces behind a feature, also
 // ---------------------------------------------------------------- coordinate systems
 // The way CMM software sets a base alignment: one feature gives the first direction, a second one turns the part around it,
 // and each of X, Y and Z gets its zero from a feature. Geometry is always stored in the CAD system; a frame converts it.
-// system: { id, name, spatial: { featureId, axis: '+Z' }, planar: { featureId, axis: '+X' }, origin: { x, y, z: featureId or '' }, shift: [x, y, z], turn }
+// system: { id, name, spatial: { featureId, axis: '+Z' }, planar: { featureId, axis: '+X' }, origin: { x, y, z: featureId or '' }, rotate: [{ axis: 'X', deg }], shift: [x, y, z], turn }
+// rotate turns the axes about their own zero, one step after the other. shift then moves the zero along the turned axes. Without a first feature it starts from the CAD axes.
 const unitAxis = (k) => [0, 1, 2].map((i) => (i === k ? 1 : 0)); const axisIndex = (a) => 'XYZ'.indexOf(a[1]); const axisSign = (a) => (a[0] === '-' ? -1 : 1);
 export const SYSTEM_DIR = ['plane', 'line', 'cylinder', 'cone', 'circle', 'slot']; export const SYSTEM_ZERO = ['plane', 'line', 'cylinder', 'cone', 'point', 'circle', 'sphere', 'slot', 'ellipse'];
 const zeroOf = (g, k) => { // n and p of the plane n.x = n.p that this geometry fixes along the direction k; null when it does not fix it
@@ -330,9 +331,10 @@ const zeroOf = (g, k) => { // n and p of the plane n.x = n.p that this geometry 
   if (['line', 'cylinder', 'cone'].includes(g.kind)) { const n = sub(k, g.d.map((v) => v * dot(g.d, k))); return len(n) > 0.1 ? { n: unit(n), p: g.p } : null; }
   return { n: k, p: g.p };
 };
-export function systemFrame(project, sys) { // { o, x, y, z } in CAD coordinates; throws a plain message when it is not complete
-  const g = (id) => { const f = featureById(project, id); need(f, 'one of its features no longer exists'); return geometryOf(project, id); };
-  need(sys.spatial?.featureId, 'choose the feature for the first direction'); const d1 = dirOf(g(sys.spatial.featureId)); need(d1, 'the first direction needs a plane or an axis');
+// Turns the axes in place by deg around their axis k, counterclockwise when it points at you.
+const turnAxes = (ax, k, deg) => { const t = deg / DEG; const [i, j] = [(k + 1) % 3, (k + 2) % 3]; const [a, b] = [ax[i], ax[j]]; ax[i] = add(a.map((v) => v * Math.cos(t)), b, Math.sin(t)); ax[j] = add(b.map((v) => v * Math.cos(t)), a, -Math.sin(t)); };
+function systemAxes(sys, g) { // from the first and second feature
+  const d1 = dirOf(g(sys.spatial.featureId)); need(d1, 'the first direction needs a plane or an axis');
   const k1 = axisIndex(sys.spatial.axis); const ax = []; ax[k1] = d1.map((v) => v * axisSign(sys.spatial.axis));
   let k2; let d2;
   if (sys.planar?.featureId) {
@@ -341,10 +343,15 @@ export function systemFrame(project, sys) { // { o, x, y, z } in CAD coordinates
   } else { k2 = [0, 1, 2].filter((k) => k !== k1).sort((a, b) => Math.abs(ax[k1][a]) - Math.abs(ax[k1][b]))[0]; d2 = unitAxis(k2); }
   const flat = sub(d2, ax[k1].map((v) => v * dot(d2, ax[k1]))); need(len(flat) > 0.05, 'the second feature points the same way as the first. Choose one that crosses it, for example a line through two holes');
   ax[k2] = unit(flat); const k3 = 3 - k1 - k2; ax[k3] = cross(ax[(k3 + 1) % 3], ax[(k3 + 2) % 3]);
-  if (sys.turn) { const t = sys.turn / DEG; const [i, j] = [(k1 + 1) % 3, (k1 + 2) % 3]; const [a, b] = [ax[i], ax[j]]; ax[i] = add(a.map((v) => v * Math.cos(t)), b, Math.sin(t)); ax[j] = add(b.map((v) => v * Math.cos(t)), a, -Math.sin(t)); }
+  if (sys.turn) turnAxes(ax, k1, sys.turn); return ax;
+}
+export function systemFrame(project, sys) { // { o, x, y, z } in CAD coordinates; throws a plain message when it is not complete
+  const g = (id) => { const f = featureById(project, id); need(f, 'one of its features no longer exists'); return geometryOf(project, id); };
+  const ax = sys.spatial?.featureId ? systemAxes(sys, g) : [0, 1, 2].map(unitAxis);
   const rows = [0, 1, 2].map((k) => { const id = sys.origin?.['xyz'[k]]; if (!id) return { n: ax[k], p: [0, 0, 0] }; const z = zeroOf(g(id), ax[k]); need(z, `${featureById(project, id).name} runs along ${'XYZ'[k]}, so it cannot give the zero of ${'XYZ'[k]}`); return z; });
   const [a, b, c] = rows.map((q) => q.n); const v = rows.map((q) => dot(q.n, q.p)); const det = dot(a, cross(b, c)); need(Math.abs(det) > 1e-3, 'the zero features do not fix one point');
   let o = [0, 1, 2].map((i) => (v[0] * cross(b, c)[i] + v[1] * cross(c, a)[i] + v[2] * cross(a, b)[i]) / det);
+  for (const r of sys.rotate || []) turnAxes(ax, 'XYZ'.indexOf(r.axis), Number(r.deg) || 0);
   (sys.shift || []).forEach((e, k) => { o = add(o, ax[k], Number(e) || 0); });
   return { o, x: ax[0], y: ax[1], z: ax[2] };
 }

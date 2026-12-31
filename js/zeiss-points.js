@@ -63,6 +63,13 @@ export function faceFinder(grid, ranges) {
 }
 const moved = (item, frame) => (!frame ? item : { ...item, paths: item.paths.map((q) => { const turn = (v) => add(add(frame.x.map((c) => c * v[0]), frame.y, v[1]), frame.z, v[2]); return { ...q, pts: q.pts.map((a) => ({ p: add(frame.o, turn(a.p)), n: turn(a.n) })) }; }) });
 
+// Some points of every feature, moved into CAD coordinates, for the 3D view: the ones on the CAD and the others.
+export function pointFit(items, frame, find, tol, most = 900) {
+  const real = items.filter((x) => x.count); const each = Math.max(2, Math.floor(most / Math.max(1, real.length))); const on = []; const off = [];
+  for (const x of pickEvenly(real, most / 2)) for (const q of moved(x, frame).paths.flatMap((k) => pickEvenly(k.pts, Math.max(2, Math.ceil(each / x.paths.length))))) (find(q, tol) ? on : off).push(q.p);
+  return { on, off };
+}
+
 // Places every feature of the file on the CAD, in the coordinate system that fits most of them.
 // frames: [{ id, name, frame }], frame null is the CAD system. Gives each item: at (moved into CAD coordinates), hits: Map(face -> points), share (0 to 1), gap (largest distance)
 export async function placeOnCad(items, frames, find, tol, say = () => {}) {
