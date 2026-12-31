@@ -440,11 +440,11 @@ const angleOf = (a, b) => { // drawings usually give the angle between a plane a
 function formulaValue(project, c, busy = new Set()) {
   if (busy.has(c.id)) throw new Error('the formula uses itself'); const next = new Set(busy).add(c.id);
   return evaluate(c.expr, (name) => {
-    const [head, part] = name.split('.');
+    const own = project.characteristics.find((x) => charName(x).toLowerCase() === name.toLowerCase()); const cut = own ? -1 : name.lastIndexOf('.'); const [head, part] = cut < 0 ? [name] : [name.slice(0, cut), name.slice(cut + 1)];
     if (part) { const f = project.features.find((x) => x.name.toLowerCase() === head.toLowerCase()); const g = f && tryGeometry(project, f.id).geometry; if (!g) throw new Error(`there is no feature "${head}"`); const at = g.p && toFrame(frameOf(project, c), g.p); return { x: at?.[0], y: at?.[1], z: at?.[2], r: g.r, d: g.r === undefined ? undefined : 2 * g.r, a: g.angle, w: g.width, l: g.length }[part.toLowerCase()]; }
-    const o = project.characteristics.find((x) => charName(x).toLowerCase() === name.toLowerCase()); if (!o) throw new Error(`there is no characteristic "${name}"`);
+    const o = own; if (!o) throw new Error(`there is no characteristic "${name}"`);
     if (o.kind === 'formula') return formulaValue(project, o, next); return CHARS[o.kind].gdt ? 0 : cadValue(project, o, next); // a perfect part has no form or position error
-  });
+  }, [...project.characteristics.map(charName), ...project.features.map((f) => f.name)]);
 }
 // The value in the CAD model, or null for form and position tolerances.
 export function cadValue(project, c, busy = new Set()) {

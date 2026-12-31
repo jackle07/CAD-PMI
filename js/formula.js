@@ -1,13 +1,19 @@
 // Calculated characteristics: a small formula reader. It never runs text as code.
-// Names are characteristics (B003_DIST) or feature values (Circle_1.x, .y, .z, .d, .r). Angles are in degrees.
+// Names are characteristics (B003_DIST, or any name you typed) or feature values (Circle_1.x, .y, .z, .d, .r). Angles are in degrees.
 const RAD = Math.PI / 180;
 const FN = { sqrt: Math.sqrt, abs: Math.abs, sin: (v) => Math.sin(v * RAD), cos: (v) => Math.cos(v * RAD), tan: (v) => Math.tan(v * RAD), asin: (v) => Math.asin(v) / RAD, acos: (v) => Math.acos(v) / RAD, atan: (v) => Math.atan(v) / RAD };
 const LIST = { atan2: (a) => Math.atan2(a[0], a[1]) / RAD, max: (a) => Math.max(...a), min: (a) => Math.min(...a), sum: (a) => a.reduce((s, v) => s + v, 0), avg: (a) => a.reduce((s, v) => s + v, 0) / a.length, range: (a) => Math.max(...a) - Math.min(...a) };
 export const FORMULA_WORDS = [...Object.keys(FN), ...Object.keys(LIST)];
 
-export function evaluate(text, valueOf) {
+// names: those with other characters than letters, digits and _, which are looked for first, the longest first
+export function evaluate(text, valueOf, names = []) {
+  const odd = names.filter((n) => n && !/^[A-Za-z_]\w*$/.test(n)).sort((a, b) => b.length - a.length);
   const src = String(text ?? ''); const re = /\s*(?:(\d+\.?\d*(?:e[-+]?\d+)?|\.\d+)|([A-Za-z_]\w*(?:\.[A-Za-z]+)?)|(.))/gy; const tok = [];
-  let m; while (re.lastIndex < src.trimEnd().length && (m = re.exec(src))) tok.push(m[1] ? { n: Number(m[1]) } : m[2] ? { id: m[2] } : { c: m[3] });
+  const named = () => { // a name like B003_Dist-1 at this place, with .x and so on behind it for a feature
+    const from = re.lastIndex + /^\s*/.exec(src.slice(re.lastIndex))[0].length; const rest = src.slice(from).toLowerCase(); const n = odd.find((x) => rest.startsWith(x.toLowerCase()) && !/^[\w]/.test(rest.slice(x.length))); if (!n) return null;
+    const part = /^\.[A-Za-z]+/.exec(src.slice(from + n.length))?.[0] || ''; re.lastIndex = from + n.length + part.length; return { id: src.slice(from, from + n.length) + part };
+  };
+  let m; while (re.lastIndex < src.trimEnd().length && (m = named() || re.exec(src))) tok.push(m.id ? m : m[1] ? { n: Number(m[1]) } : m[2] ? { id: m[2] } : { c: m[3] });
   let i = 0; let depth = 0; const at = (c) => tok[i]?.c === c; const eat = (c) => { if (!at(c)) throw new Error(tok[i] ? `"${tok[i].c ?? tok[i].id ?? tok[i].n}" is not expected here` : `the formula ends too early${c === ')' ? ', a ) is missing' : ''}`); i++; };
   const sum = () => { let v = product(); while (at('+') || at('-')) { const c = tok[i++].c; const w = product(); v = c === '+' ? v + w : v - w; } return v; };
   const product = () => { let v = sign(); while (at('*') || at('/')) { const c = tok[i++].c; const w = sign(); if (c === '/' && w === 0) throw new Error('it divides by zero'); v = c === '*' ? v * w : v / w; } return v; };
