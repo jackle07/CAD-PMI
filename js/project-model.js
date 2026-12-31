@@ -417,6 +417,9 @@ export const newCharacteristic = (project, kind, extra = {}) => {
   project.characteristics.push(c); return c;
 };
 export const charName = (c) => c.name || (c.balloon ? `B${String(c.balloon).padStart(3, '0')}_${CHARS[c.kind].code}` : `${CHARS[c.kind].code}_${c.id.slice(1)}`);
+// Several characteristics can share a balloon. The first one holds the balloon's link, so its callout is called b<number>;
+// the others have callouts of their own, like characteristics without a balloon.
+export const calloutKey = (list, c) => (c.balloon && list.find((x) => x.balloon === c.balloon).id === c.id ? `b${c.balloon}` : `c${c.id}`);
 export const charLabel = (c) => `${c.balloon ? `Balloon ${c.balloon} · ` : ''}${CHARS[c.kind].label}`;
 
 // Distance between two features the way it is dimensioned: along a plane normal, square to an axis, or point to point.

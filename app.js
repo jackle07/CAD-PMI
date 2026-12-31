@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createAxes, initLayout } from './js/layout.js';
 import { showMenu } from './js/context-menu.js';
 import { BALLOON_COLORS, balloonSize, numberSize, parseDimension } from './js/balloons.js';
+import { calloutKey } from './js/project-model.js';
 import { initMeasureUi } from './js/studio-ui.js';
 import { downloadCsv, downloadProject, downloadStep, measureStore, pageUrl, samplePaths, work } from './js/browser-api.js';
 import { createPmiView } from './js/pmi-view.js';
@@ -536,7 +537,12 @@ const pmiView = createPmiView({
   state, scene, camera, controls, dom: renderer.domElement, $, hitAt, toast,
   fetchFaces: async (ids) => (await apiJson('/api/model/faces', { method: 'POST', body: JSON.stringify({ ids }) })).faces,
   save: (pmi) => apiJson('/api/project/pmi', { method: 'POST', body: JSON.stringify(pmi) }).catch((e) => toast(e.message, 'err')),
-  onSelect: (key) => { if (key[0] === 'b') selectBalloon(Number(key.slice(1)), true, false); else if (key[0] === 'c') openCharacteristic(key.slice(1)); else { switchTab('features'); measureUi.refresh(); } },
+  onSelect: (key) => { // a callout belongs to one characteristic, also when others share its balloon
+    const list = characteristics();
+    const n = Number(key.slice(1));
+    if (key[0] === 'b' && list.filter((c) => c.balloon === n).length < 2) selectBalloon(n, true, false);
+    else if (key[0] !== 'd') measureUi.selectChar(list.find((c) => calloutKey(list, c) === key)?.id);
+    else { switchTab('features'); measureUi.refresh(); } },
   flyTo: (v) => fitModel(v),
   busy: () => measureUi.drawing(), // clicks belong to the measuring path being drawn
 });
@@ -1062,7 +1068,7 @@ async function changeBalloon(from, to) {
   const c = copy.measure?.characteristics.find((x) => x.balloon === from);
   const taken = to && (printedNumbers().includes(to) || copy.links[to] || copy.measure?.characteristics.some((x) => x.balloon === to));
   if (taken) throw new Error(`Balloon ${to} is already used`);
-  if (c) c.balloon = to;
+  for (const x of copy.measure?.characteristics || []) if (x.balloon === from) x.balloon = to;
   if (copy.links[from]) { if (to) copy.links[to] = { ...copy.links[from], balloon: to }; delete copy.links[from]; }
   const spot = copy.pmi.items?.[`b${from}`];
   if (spot) { copy.pmi.items[to ? `b${to}` : `c${c?.id}`] = spot; delete copy.pmi.items[`b${from}`]; }
@@ -1107,7 +1113,7 @@ async function balloonMenu(n, x, y) {
   const pick = async (id) => { try { await measureUi.linkBalloon(n, id); if (!id) toast('Now click the feature on the CAD', 'info'); } catch (e) { toast(e.message, 'err'); } };
   const list = measureUi.features?.() || [];
   showMenu(x, y, [{ head: `Balloon ${n}` },
-    linked && { label: 'Show on the CAD', run: () => { selectBalloon(n, false, true); pmiView.showView('all'); pmiView.select(`b${n}`); } },
+    linked && { label: 'Show on the CAD', run: () => { selectBalloon(n, false, true); pmiView.showView('all'); pmiView.select(...calloutsOf(n)); } },
     state.model && { label: 'Link to a feature', sub: [{ label: 'Click it on the CAD', run: () => pick(null) }, list.length && '-', ...list.slice(0, 40).map((f) => ({ label: f.name, checked: Boolean(c?.features.includes(f.id)), run: () => pick(f.id) }))] },
     { label: 'Edit value', run: async () => {
       if (c) { await measureUi.select(n, true); setTimeout(() => focusOn(document.querySelector('#tab-chars #mp-open :is([data-k=nominal], [data-g=value])')), 80); return; } // the panel is drawn once the mouse button is up
@@ -1245,11 +1251,17 @@ async function showBalloon(n) {
 }
 
 let fromBalloon = null; // the balloon the user clicked last. Its characteristic, also a new one, must not move the drawing under the mouse
+// The callouts of a balloon: one for every characteristic with its number.
+function calloutsOf(n) {
+  const list = characteristics();
+  const keys = list.filter((c) => c.balloon === n).map((c) => calloutKey(list, c));
+  return keys.length ? keys : [`b${n}`];
+}
 async function selectBalloon(n, center = false, zoom = true) {
   state.curBalloon = n;
   $('cur-balloon-badge').textContent = `#${n}`;
   $('inp-go-balloon').value = n;
-  pmiView.select(`b${n}`);
+  pmiView.select(...calloutsOf(n));
   state.coaxHighlight.clear();
   $('coax-list').classList.add('hidden');
   $('btn-add-coax-match').classList.add('hidden');
@@ -1470,25 +1482,17 @@ function applyProject(proj) {
   measureUi.refresh().then(showUnballooned);
 }
 
-// Characteristics without a balloon number get a callout on the model too.
+// Characteristics without a balloon number, or that share one, get a callout on the model too.
 let extraTimer = 0;
 function showUnballooned() {
   clearTimeout(extraTimer);
   extraTimer = setTimeout(() => {
     const list = measureUi.resolved()?.characteristics || [];
-    pmiView.setExtra(Object.fromEntries(list.filter((c) => !c.balloon && c.complete && c.faces.length)
-      .map(({ dim, ...c }) => [c.id, c])), Object.fromEntries(list.filter((c) => c.dim).map((c) => [c.balloon ? `b${c.balloon}` : `c${c.id}`, c.dim])))
+    pmiView.setExtra(Object.fromEntries(list.filter((c) => calloutKey(list, c)[0] === 'c' && c.complete && c.faces.length)
+      .map(({ dim, ...c }) => [c.id, c])), Object.fromEntries(list.filter((c) => c.dim).map((c) => [calloutKey(list, c), c.dim])))
       ?.catch((e) => toast(e.message, 'err'));
   }, 120);
 }
-function openCharacteristic(id) {
-  switchTab('chars');
-  measureUi.refresh().then(() => {
-    const row = document.querySelector(`#tab-chars [data-char="${CSS.escape(id)}"]`);
-    if (row && !document.querySelector('#mp-open')?.contains(row)) row.click();
-  });
-}
-
 function renderLinksList() {
   const q = ($('ed-links-filter').value || '').toLowerCase();
   const box = $('links-table');
@@ -1933,7 +1937,7 @@ $('form-export').addEventListener('submit', async (e) => {
     const resolved = measureUi.resolved();
     // Points, lines, circles and sections only touch their faces, so they do not name them.
     pmi.names = (resolved?.features || []).filter((f) => !f.constructed && !['point', 'line', 'circle', 'curve', 'section'].includes(f.type)).map(({ name, faces }) => ({ name, faces }));
-    pmi.charNames = Object.fromEntries((resolved?.characteristics || []).map((c) => [c.balloon ? `b${c.balloon}` : `c${c.id}`, c.name]));
+    pmi.charNames = Object.fromEntries((resolved?.characteristics || []).map((c, _, list) => [calloutKey(list, c), c.name]));
     const all = new FormData($('form-export')).get('export-kind') === 'all' && resolved;
     if (all) pmi.geometry = { features: all.features, paths: all.paths };
     const { job_id } = await apiJson('/api/project/export/ap242', {
@@ -1957,14 +1961,14 @@ const measureUi = initMeasureUi({
   onChange: () => { measureStore.changed(); showUnballooned(); showSystem(); if (state.pdf) showBalloonBar(); },
   showOnDrawing: (n) => selectBalloon(n, true, false),
   onQuiet: (on) => pmiView.setQuiet(on),
-  onSelectChars: (keys, other) => {
+  onSelectChars: (keys, other, balloons) => {
     pmiView.select(...keys);
-    const n = keys.length === 1 && keys[0][0] === 'b' ? Number(keys[0].slice(1)) : null;
+    const n = balloons.length === 1 ? balloons[0] : null;
     const known = n === fromBalloon;
     fromBalloon = null;
     if (n && other && !known) showBalloon(n).catch((e) => toast(e.message, 'err'));
   },
-  showCallout: (c) => { pmiView.showView('all'); pmiView.select(c.balloon ? `b${c.balloon}` : `c${c.id}`); },
+  showCallout: (c) => { pmiView.showView('all'); pmiView.select(calloutKey(characteristics(), c)); },
 });
 
 // The axes in the corner follow the coordinate system in use.

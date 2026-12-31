@@ -17,7 +17,7 @@ import { RECIPES } from './recipes.js';
 import { createStrategy, pathTitle } from './strategy-ui.js';
 import { PATHS, isClosed, onPatch, pathCount, pathKinds, pathLine, pathPoints } from './strategy.js';
 import { ask, askText, closeMenu, showMenu } from './context-menu.js';
-import { CHARS, OPS, ORDERED, addFeature, cadValue, charLabel, charName, checkCharacteristic, construct, dependents, featureById, freeName, newCharacteristic, newId, newProject, perp, possibleConstructions, removal, resolveProject, rootFaces, toLink, toFrame, systemFrame, tryFrame, tryGeometry, typeName, cross, add, sub, dot, len } from './project-model.js';
+import { CHARS, OPS, ORDERED, addFeature, cadValue, charLabel, calloutKey, charName, checkCharacteristic, construct, dependents, featureById, freeName, newCharacteristic, newId, newProject, perp, possibleConstructions, removal, resolveProject, rootFaces, toLink, toFrame, systemFrame, tryFrame, tryGeometry, typeName, cross, add, sub, dot, len } from './project-model.js';
 
 const MESH_TOL = { draft: 1, medium: 0.3, high: 0.1 };
 const NEW = { // types of a new feature, and what to click for them
@@ -127,8 +127,11 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const gone = new Set(); // deleted here, but the answer has not come back yet
   const minus = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !gone.has(k)));
   function syncLink(c, oldBalloon = null) { // the balloon link is what the drawing, the PMI views and the CAD export read
-    if (oldBalloon && oldBalloon !== c?.balloon) remove(String(oldBalloon), `/api/project/link/${oldBalloon}`, state.links);
-    if (!c?.balloon) return;
+    if (oldBalloon && oldBalloon !== c?.balloon) {
+      const heir = project.characteristics.find((x) => x.balloon === oldBalloon); // another one with the same number takes over the link
+      if (heir && toLink(project, heir).faces.length) syncLink(heir); else remove(String(oldBalloon), `/api/project/link/${oldBalloon}`, state.links);
+    }
+    if (!c?.balloon || calloutKey(project.characteristics, c)[0] !== 'b') return;
     const L = toLink(project, c); if (!L.faces.length) return;
     send(async () => applyProject(await post('/api/project/link', L)));
   }
@@ -697,8 +700,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   let told = ''; let toldIds = ''; // the characteristics that were selected last, so that their callouts are selected too
   function tellChars() {
     const now = cur ? [current()] : csel.map((id) => project.characteristics.find((c) => c.id === id)); const ids = now.map((c) => c.id).join();
-    const list = now.map((c) => (c.balloon ? `b${c.balloon}` : `c${c.id}`)); const key = list.join(); if (key === told && ids === toldIds) return;
-    const other = ids !== toldIds; told = key; toldIds = ids; onSelectChars?.(list, other); // not other: the same ones got another number
+    const list = now.map((c) => calloutKey(project.characteristics, c)); const key = list.join(); if (key === told && ids === toldIds) return;
+    const other = ids !== toldIds; told = key; toldIds = ids; onSelectChars?.(list, other, [...new Set(now.map((c) => c.balloon))]); // not other: the same ones got another number
   }
   function render() {
     if (pressing) { late = true; return; }
@@ -718,7 +721,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   }
   const reveal = () => setTimeout(() => document.getElementById('mp-open')?.scrollIntoView({ block: 'nearest' }), 0);
   function openChar(c) { cur = c?.id || null; csel = []; slot = c?.features.length && CHARS[c.kind].two && !c.features2.length ? 2 : 1; stop(); picks = []; if (activeTab() !== 'chars') switchTab('chars'); render(); reveal(); }
-  function showChar(c) { stop(); picks = []; cur = null; csel = [c.id]; if (activeTab() !== 'chars') switchTab('chars'); render(); reveal(); } // selected, but not open
+  function showChar(...list) { stop(); picks = []; cur = null; csel = list.map((c) => c.id); if (activeTab() !== 'chars') switchTab('chars'); render(); if (list.length === 1) reveal(); else setTimeout(() => panel.chars.querySelector(`[data-char="${list[0].id}"]`)?.scrollIntoView({ block: 'nearest' }), 0); } // selected, but not open
   function openFeature(id) { if (activeTab() !== 'features') switchTab('features'); stop(); picks = []; sel = [id]; edit = id; render(); setTimeout(() => panel.features.querySelector('.mp-feature.open')?.scrollIntoView({ block: 'nearest' }), 0); }
   const defaults = (kind) => (CHARS[kind].gdt && (CHARS[kind].datum === 'required' || kind === 'position') ? Object.keys(project.datums).sort().slice(0, kind === 'position' ? 3 : 1) : []);
   function createChar(kind, extra = {}) {
@@ -761,8 +764,9 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
     if (r.datums.length) lines.push(`Datum ${r.datums.join(', ')} will no longer be set.`); if (r.systems.length) lines.push(`Coordinate system deleted: ${names(r.systems, (x) => x.name)}.`);
     const mine = project; if (lines.length && !(await ask(`Delete ${ids.length > 1 ? many(ids.length, 'feature') : featureById(project, ids[0]).name}?`, lines, 'Delete'))) return; if (mine !== project) return;
     const gone = new Set(r.features.map((f) => f.id)); const drop = new Set(r.chars); stop();
-    r.datums.forEach((l) => setDatum(l, null)); r.chars.forEach((c) => { if (c.balloon) syncLink(null, c.balloon); });
+    r.datums.forEach((l) => setDatum(l, null));
     project.features = project.features.filter((f) => !gone.has(f.id)); project.paths = project.paths.filter((p) => !gone.has(p.featureId)); project.characteristics = project.characteristics.filter((c) => !drop.has(c));
+    r.chars.forEach((c) => { if (c.balloon) syncLink(null, c.balloon); });
     r.shorter.forEach((c) => { c.features = c.features.filter((x) => !gone.has(x)); syncLink(c); });
     if (r.systems.length) { project.systems = project.systems.filter((x) => !r.systems.includes(x)); if (!project.systems.some((x) => x.id === project.system)) project.system = null; }
     sel = sel.filter((x) => !gone.has(x)); changed();
@@ -926,7 +930,7 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
       else if (d.ref) { if (el.value === CUSTOM) { customRef(c, Number(d.ref)); return; } setRef(c, Number(d.ref), el.value); }
       else if (d.k === 'kind') { c.kind = el.value; if (CHARS[c.kind].gdt) c.gdt ||= { value: '', dia: c.kind === 'position', mod: null, refs: defaults(c.kind) }; if (CHARS[c.kind].datum === 'none') c.gdt.refs = []; if (!CHARS[c.kind].two) c.features2 = []; else if (c.features.length > 1) { c.features2 = [c.features[1]]; c.features = [c.features[0]]; } if (CHARS[c.kind].calc) { c.expr ??= ''; c.features = []; } slot = 1; }
       else if (d.tol) { const both = splitTolerance(el.value); const now = tolFields(c); now[d.tol] = el.value.trim(); if (now[d.tol] && !both && toFloat(now[d.tol].replace(/\s/g, '').replace(/[−–]/g, '-')) === null) toast('Type a number, like +0.2 or -0.1', 'err'); else c.tolerance = both ? joinTolerance(...both) : joinTolerance(...now); }
-      else if (d.k === 'balloon') { const v = Math.round(n) > 0 ? Math.round(n) : null; if (v && project.characteristics.some((x) => x !== c && x.balloon === v)) toast(`Balloon ${v} is already on another characteristic`, 'err'); else c.balloon = v; }
+      else if (d.k === 'balloon') { c.balloon = Math.round(n) > 0 ? Math.round(n) : null; } // several may share one
       else { c[d.k] = d.k === 'reviewed' ? el.checked : el.value.trim(); if (d.k === 'expr' && !c.nominal) useCad(c); }
       if (charName(c) !== called) inFormulas(called, charName(c));
       syncLink(c, was); changed();
@@ -980,8 +984,8 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   }
   async function select(n, open = false) { // a balloon was clicked on the drawing
     await refresh(); if (!project) return;
-    const c = project.characteristics.find((x) => x.balloon === n);
-    if (c) { balloon = null; if (open) openChar(c); else showChar(c); return; }
+    const mine = project.characteristics.filter((x) => x.balloon === n); const [c] = mine;
+    if (c) { balloon = null; if (open) openChar(c); else showChar(...mine); return; }
     balloon = n; prefill = null;
     try { const p = await apiJson(`/api/pdf/prefill/${n}`); prefill = p?.found ? { ...p.row, gdt: p.gdt_guess } : null; } catch { /* no balloon table */ }
     if (balloon !== n) return; if (activeTab() !== 'chars') switchTab('chars'); render(); panel.chars.scrollTop = 0;
@@ -989,11 +993,12 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   const lineOf = (p, f) => { const g = groupFor(f); const s = g && shapeOf(g); return s ? pathLine(p, g, s.round, { patch: s.patch, geometry: f.geometry }) : []; };
   // A balloon was renumbered or deleted (to = null) on the drawing. False when there is nothing to change or the number is taken.
   function setBalloon(from, to = null) {
-    const c = project?.characteristics.find((x) => x.balloon === from); if (!c || (to && project.characteristics.some((x) => x !== c && x.balloon === to))) return false;
-    c.balloon = to; if (to) syncLink(c, from); else syncLink(null, from); changed(); return true;
+    const mine = project?.characteristics.filter((x) => x.balloon === from) || []; if (!mine.length || (to && project.characteristics.some((x) => x.balloon === to))) return false;
+    mine.forEach((c) => { c.balloon = to; }); syncLink(to ? mine[0] : null, from); changed(); return true;
   }
   // Everything made in these panels, as plain JSON. loadData waits for the next refresh and never writes links.
   const saveData = () => (project && projectId === modelId() ? structuredClone(project) : null);
   const loadData = (data) => { pending = data ?? null; };
-  return { click, refresh, select, menu, setBalloon, linkBalloon, fillBalloon, features: () => (project ? project.features.map((f) => ({ id: f.id, name: f.name })) : []), saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool || (activeTab() === 'program' && strategy.tool())), resolved: () => (project ? resolveProject(project, lineOf) : null) };
+  const selectChar = async (id) => { await refresh(); const c = project?.characteristics.find((x) => x.id === id); if (c) showChar(c); };
+  return { click, refresh, select, selectChar, menu, setBalloon, linkBalloon, fillBalloon, features: () => (project ? project.features.map((f) => ({ id: f.id, name: f.name })) : []), saveData, loadData, loadFile, settled: () => queue, drawing: () => Boolean(tool || (activeTab() === 'program' && strategy.tool())), resolved: () => (project ? resolveProject(project, lineOf) : null) };
 }
