@@ -52,7 +52,7 @@ export function createSystems(ctx) {
   }
 
   // ---------------------------------------------------------------- panel
-  const list = (kinds, value, none) => { const p = P(); const letter = Object.fromEntries(Object.entries(p.datums).map(([l, d]) => [d.featureId, l])); const l = p.features.filter((f) => f.id === value || kinds.includes(geo(f.id)?.kind)).sort((a, b) => (letter[a.id] || 'Z').localeCompare(letter[b.id] || 'Z')); return `<option value="">${none}</option>${l.slice(0, 600).map((f) => `<option value="${f.id}" ${f.id === value ? 'selected' : ''}>${letter[f.id] ? `Datum ${letter[f.id]}: ` : ''}${esc(f.name)}</option>`).join('')}`; };
+  const list = (kinds, value, none) => { const p = P(); const letter = Object.fromEntries(Object.entries(p.datums).map(([l, d]) => [d.featureId, l])); const l = p.features.filter((f) => f.id === value || kinds.includes(geo(f.id)?.kind)).sort((a, b) => (letter[a.id] || '~').localeCompare(letter[b.id] || '~')); return `<option value="">${none}</option>${l.slice(0, 600).map((f) => `<option value="${f.id}" ${f.id === value ? 'selected' : ''}>${letter[f.id] ? `Datum ${esc(letter[f.id])}: ` : ''}${esc(f.name)}</option>`).join('')}`; };
   const pickButton = (k) => button('sys-pick', slot === k ? 'Click it...' : 'Pick', `data-slot="${k}" title="Then click it on the model"`, slot === k ? 'btn-primary' : '');
   function html() {
     const p = P(); const s = cur(); const used = systemById(p, p.system);

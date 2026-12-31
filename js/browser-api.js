@@ -1,6 +1,6 @@
 // Answers the app's /api/... calls inside the browser, so the site needs no server.
 // Opened files and all work stay in this tab's memory until the user saves a project file.
-import { GDT_KINDS, calloutText, coaxialFaces, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
+import { GDT_KINDS, calloutText, coaxialFaces, datumLabel, formatLinksCsv, guessGdt, parseCsv, validateLinks, verdict } from './project-core.js';
 import { convertLinks } from './laptop-links.js';
 import { BALLOON_COLORS, balloonSize, balloonedPdf, freePlace, joinLines, parseDimension, readAt, readIn, textEdge, textMiddle } from './balloons.js';
 import { PdfDrawing } from './pdf-engine.js';
@@ -408,13 +408,13 @@ const routes = [
   ['DELETE', /^\/api\/project\/link\/(\d+)$/, ([n]) => { delete S.links[n]; save(); return project(); }],
   ['POST', /^\/api\/project\/datum$/, (_, b) => {
     if (!S.model) fail(400, 'Load a STEP model first');
-    if (!/^[A-H]$/.test(b.letter)) fail(400, 'Datum letter must be A–H');
+    const label = datumLabel(b.letter); if (!label) fail(400, 'A datum label can have letters, digits, spaces and . + - /, up to 20 characters');
     if (!ids(b.faces).length) fail(400, 'Select at least one 3D face for the datum');
-    S.datums[b.letter] = { faces: ids(b.faces) };
+    S.datums[label] = { faces: ids(b.faces) };
     save();
     return project();
   }],
-  ['DELETE', /^\/api\/project\/datum\/([A-H])$/, ([l]) => { delete S.datums[l]; save(); return project(); }],
+  ['DELETE', /^\/api\/project\/datum\/(.+)$/, ([l]) => { delete S.datums[decodeURIComponent(l)]; save(); return project(); }],
   ['POST', /^\/api\/project\/pmi$/, (_, b) => { S.pmi = { items: b.items || {}, views: b.views || [], size: b.size || 1 }; save(); return { ok: true }; }],
   ['POST', /^\/api\/project\/export\/ap242$/, (_, b) => (S.model ? startJob((tick) => exportStep(b?.pmi, tick)) : fail(400, 'Load a STEP model first.'))],
 ];

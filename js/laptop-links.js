@@ -1,4 +1,5 @@
 // Moves balloon links and datums saved by the laptop app to the model that is open here.
+import { datumLabel } from './project-core.js';
 // The two versions number the faces differently, so a face is found again by its place, size and area.
 // For that the laptop's 3D view of the same model is needed: <model>.<quality>.webmesh.bin
 const MAGIC = 0x4d444143; // CADM
@@ -74,7 +75,7 @@ export function parseLaptopLinks(text) { // the same file forms that the laptop 
   const links = isObject(raw) ? ('links' in raw || 'datums' in raw ? raw.links || {} : raw) : {};
   const out = { links: {}, datums: {}, model: String(raw?.meta?.step_file || '') };
   for (const [k, L] of Object.entries(links)) if (/^\d+$/.test(k) && isObject(L) && Array.isArray(L.faces)) out.links[k] = L;
-  for (const [k, d] of Object.entries(isObject(raw?.datums) ? raw.datums : {})) if (/^[A-H]$/i.test(k) && Array.isArray(d?.faces) && d.faces.length) out.datums[k.toUpperCase()] = d;
+  for (const [k, d] of Object.entries(isObject(raw?.datums) ? raw.datums : {})) if (datumLabel(k) && Array.isArray(d?.faces) && d.faces.length) out.datums[datumLabel(k)] = d;
   if (!Object.keys(out.links).length && !Object.keys(out.datums).length) throw new Error('There are no balloon links or datums in this file');
   return out;
 }

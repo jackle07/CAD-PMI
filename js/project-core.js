@@ -56,6 +56,8 @@ export function parseToleranceStrict(text) {
 }
 const parseTolerance = (text) => parseToleranceStrict(text) || [0.05, 0.05];
 
+// Letters read as datums in a feature control frame. L, M, P, S, T and X mean something else there, and I and O are not used.
+const REF_LETTER = /(?:^|\s)([A-HJKNQRU-WYZ])(?=\s|$)/g;
 export function guessGdt(row) {
   const text = (row.text_on_drawing || '').replace(/,/g, '.');
   const tol = (row.tolerance || '').replace(/,/g, '.');
@@ -73,8 +75,15 @@ export function guessGdt(row) {
     if (mt) after = text.slice(mt.index + mt[0].length);
   }
   const refs = [];
-  for (const r of after.matchAll(/(?:^|\s)([A-H])(?=\s|$)/g)) if (!refs.includes(r[1])) refs.push(r[1]);
+  for (const r of after.matchAll(REF_LETTER)) if (!refs.includes(r[1])) refs.push(r[1]);
   return { kind: hit[1], value, dia: /[ØøΦ⌀]/.test(src), mod: mm ? mm[1] : null, refs: refs.slice(0, 3) };
+}
+
+export const DATUM_LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+// A datum label as it is stored: capitals, like on a drawing. Null when it holds something that the callouts cannot show.
+export function datumLabel(text) {
+  const t = String(text ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+  return /^[A-Z0-9](?:[A-Z0-9 .+/-]{0,18}[A-Z0-9])?$/.test(t) ? t : null;
 }
 
 export function calloutText(L) {
