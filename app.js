@@ -7,6 +7,7 @@ import { calloutKey } from './js/project-model.js';
 import { initMeasureUi } from './js/studio-ui.js';
 import { cadVersions, downloadCsv, downloadProject, downloadStep, measureStore, pageUrl, samplePaths, work } from './js/browser-api.js';
 import { createPmiView } from './js/pmi-view.js';
+import { BASE_ALPHA, createDisplayStyle } from './js/display-style.js';
 import { createCompareUi } from './js/compare-ui.js';
 
 // ------------------------------------------------------------------ App State
@@ -30,7 +31,6 @@ const state = {
   fixture: new Set(),          // faces that are not part of the part: a fixture, clamps
   fixtureHidden: false,
   meshObj: null,
-  edgeObj: null,
   meshVersion: 1,
   nTris: 0,
   faceVertexRanges: new Map(), // face_id -> array of [startVert, count]
@@ -229,13 +229,14 @@ function buildFaceRanges(faceIds) {
 
 // One vertex color as four bytes in a single number (red first in memory).
 const colorWord = (rgb) => (0xff000000 | (Math.round(rgb[2] * 255) << 16) | (Math.round(rgb[1] * 255) << 8) | Math.round(rgb[0] * 255)) >>> 0;
+const baseWord = (rgb) => ((colorWord(rgb) & 0xffffff) | (BASE_ALPHA << 24)) >>> 0; // an ordinary face, see js/display-style.js
 
 function paintFace(faceId, rgb, isBase = false) {
   if (!state.meshObj) return;
   const ranges = state.faceVertexRanges.get(faceId);
   if (!ranges) return;
   const colAttr = state.meshObj.geometry.getAttribute('color');
-  const word = isHidden(faceId) ? 0 : colorWord(rgb); // see-through vertices are not drawn
+  const word = isHidden(faceId) ? 0 : isBase ? baseWord(rgb) : colorWord(rgb); // see-through vertices are not drawn
   for (const [start, count] of ranges) {
     state.colorWords.fill(word, start, start + count);
     colAttr.addUpdateRange(start * 4, count * 4); // send only this face to the graphics card, not the whole part
@@ -378,7 +379,7 @@ async function loadMeshBinary() {
     state.faceVertexRanges = buildFaceRanges(fids);
   }
 
-  state.colorWords = new Uint32Array(nVerts).fill(colorWord(COL_BASE));
+  state.colorWords = new Uint32Array(nVerts).fill(baseWord(COL_BASE));
   geom.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(state.colorWords.buffer), 4, true));
   geom.computeBoundingBox();
   geom.computeBoundingSphere();
@@ -388,20 +389,7 @@ async function loadMeshBinary() {
     state.meshObj.geometry.dispose();
     state.meshObj.material.dispose();
   }
-  if (state.edgeObj) {
-    scene.remove(state.edgeObj);
-    state.edgeObj.geometry.dispose();
-    state.edgeObj.material.dispose();
-  }
-
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    metalness: 0.18,
-    roughness: 0.48,
-    side: THREE.DoubleSide,
-  });
-  mat.alphaTest = 0.5; // for faces that are hidden
-  state.meshObj = new THREE.Mesh(geom, mat);
+  state.meshObj = new THREE.Mesh(geom, display.material());
   state.meshObj.raycast = function raycast(caster, out) { // clicks go through hidden faces
     if (!state.fixtureHidden) { THREE.Mesh.prototype.raycast.call(this, caster, out); return; }
     const all = [];
@@ -412,16 +400,7 @@ async function loadMeshBinary() {
   state.fixtureHidden = false;
   scene.add(state.meshObj);
 
-  // Crisp crease edges (skip on massive meshes to stay buttery smooth)
-  if (nTris < 200000) {
-    const em = new THREE.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.55 });
-    state.edgeObj = new THREE.LineSegments(new THREE.EdgesGeometry(geom, 24), em);
-    state.edgeObj.visible = $('chk-edges').checked;
-    scene.add(state.edgeObj);
-  } else {
-    state.edgeObj = null;
-  }
-
+  display.opened();
   showFixture(true);
   $('cad-empty').classList.add('hidden');
   fitModel('iso');
@@ -448,15 +427,13 @@ function partGeometry() {
   part.setIndex(idx);
   return part;
 }
+const display = createDisplayStyle({ scene, state, host: $('view-icons'), partGeometry, isHidden });
 function showFixture(on) {
   const change = state.fixtureHidden === on;
   state.fixtureHidden = !on;
   for (const f of state.fixture) refreshFaceColor(f);
   state.meshObj.geometry.getAttribute('color').clearUpdateRanges(); // send all at once
-  if (change && state.edgeObj) {
-    state.edgeObj.geometry.dispose();
-    state.edgeObj.geometry = new THREE.EdgesGeometry(partGeometry(), 24);
-  }
+  if (change) display.changed();
   $('btn-fixture').classList.toggle('hidden', !state.fixture.size);
   $('btn-fixture').textContent = on ? 'Hide fixture' : 'Show fixture';
 }
@@ -653,9 +630,6 @@ document.querySelectorAll('[data-view]').forEach((btn) =>
   btn.addEventListener('click', () => { fitModel(btn.dataset.view); pmiView.showView(btn.dataset.view); })
 );
 $('btn-3d-fit').addEventListener('click', () => fitModel('iso'));
-$('chk-edges').addEventListener('change', (e) => {
-  if (state.edgeObj) state.edgeObj.visible = e.target.checked;
-});
 
 // ------------------------------------------------------------------ PDF Viewer
 const pdfVp = $('pdf-viewport');
@@ -1647,12 +1621,7 @@ function clearModelView() {
     state.meshObj.material.dispose();
     state.meshObj = null;
   }
-  if (state.edgeObj) {
-    scene.remove(state.edgeObj);
-    state.edgeObj.geometry.dispose();
-    state.edgeObj.material.dispose();
-    state.edgeObj = null;
-  }
+  display.clear();
   state.model = null;
   state.fixture = new Set();
   $('btn-fixture').classList.add('hidden');

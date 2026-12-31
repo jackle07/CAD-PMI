@@ -1,4 +1,4 @@
-// The row of buttons beside the axes in the 3D view: what is drawn on the model. It changes only the picture, never the project, the program or the export.
+// The row of buttons at the bottom right of the 3D view: what is drawn on the model. It changes only the picture, never the project, the program or the export.
 const KEY = 'cad-pmi-show';
 const svg = (d) => `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ITEMS = [
@@ -18,7 +18,7 @@ export function createShowBar(host, changed) {
   const isOn = (k) => (k === 'callouts' ? Boolean(box?.checked) : show[k]);
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...show, callouts: isOn('callouts') })); } catch { /* private window */ } };
   const bar = document.createElement('div'); bar.className = 'show-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Show on the model');
-  bar.innerHTML = ITEMS.filter(([k]) => k !== 'callouts' || box).map(([k, , icon]) => `<button type="button" data-show="${k}">${icon}</button>`).join(''); host.append(bar);
+  bar.innerHTML = ITEMS.filter(([k]) => k !== 'callouts' || box).map(([k, , icon]) => `<button type="button" data-show="${k}">${icon}</button>`).join(''); (document.getElementById('view-icons') || host).prepend(bar);
   let why = {}; // buttons that have nothing to show right now, with the reason
   const paint = () => { for (const b of bar.children) { const k = b.dataset.show; const name = ITEMS.find((x) => x[0] === k)[1]; const t = `${name}: ${why[k] || (isOn(k) ? 'shown. Click to hide' : 'hidden. Click to show')}`; b.setAttribute('aria-pressed', isOn(k)); b.classList.toggle('idle', Boolean(why[k])); if (b.title !== t) { b.title = t; b.setAttribute('aria-label', name); } } };
   const set = (k, on) => { show[k] = on; keep(); paint(); changed(); };
