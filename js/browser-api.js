@@ -107,7 +107,7 @@ function project() {
 function modelSummary() {
   if (!S.model) return null;
   const { faces, ...meta } = S.model.meta;
-  return { ...meta, name: S.model.name, path: S.model.entry.path || S.model.name, uid: S.model.entry.key, cached: S.model.cached };
+  return { ...meta, name: S.model.name, path: S.model.entry.path || S.model.name, uid: S.model.entry.key, cached: S.model.cached, fixture: S.model.entry.fixture || [], updated: Boolean(S.model.entry.updated) };
 }
 async function stepFile(entry) { // or the drawing
   if (!entry.file) entry.file = await (await grab(entry.name)).blob();
@@ -135,7 +135,7 @@ async function loadModel({ path, quality }, tick) {
 function useModel({ entry, mesh, cached, quality }) {
   S.model = { name: entry.name, entry, quality, meta: mesh.meta, buf: mesh.buf, faceIds: mesh.faceIds, cached };
   Object.assign(S, readWork(entry), { lastExport: null });
-  if (!entry.sample && S.pdfEntry?.sample) { // the sample's drawing and balloon table do not belong to the user's part
+  if (!entry.sample && !entry.updated && S.pdfEntry?.sample) { // the sample's drawing and balloon table do not belong to the user's part
     S.pdf?.close();
     Object.assign(S, { pdf: null, pdfEntry: null, prefill: {} });
   }
@@ -301,7 +301,7 @@ async function saveProject({ page }, tick, job) {
   try {
     const blob = await projectFile({ save: {
       ...JSON.parse(text),
-      model: m && { name: m.name, file: await stepFile(m.entry), key: m.entry.key, quality: m.quality, mesh: new Blob([m.buf]), meta: m.meta, faceIds: m.faceIds },
+      model: m && { name: m.name, fixture: m.entry.fixture, history: m.entry.history, file: await stepFile(m.entry), key: m.entry.key, quality: m.quality, mesh: new Blob([m.buf]), meta: m.meta, faceIds: m.faceIds },
       drawing: S.pdf && { name: S.pdfEntry.name, file: await stepFile(S.pdfEntry), key: S.pdfEntry.key, marks: S.pdf.marks, page: page || 0 },
     } }, tick, job);
     S.lastProject = { name: `${name.replace(/\.[^.]+$/, '')}.cadpmi`, blob };
@@ -321,7 +321,7 @@ async function openProject(file, tick, job) { // reads the whole file first, so 
     if (p.drawing) out.pdf = keep(S.pdfs, p.drawing, { prefill: p.prefill, marks: p.drawing.marks });
     if (p.model) {
       const key = `${p.model.name}#${nextId++}`;
-      out.step = keep(S.steps, p.model, { key, work: { links: p.links, datums: p.datums, pmi: p.pmi, measure: p.measure } });
+      out.step = keep(S.steps, p.model, { key, updated: true, fixture: p.model.fixture, history: p.model.history, work: { links: p.links, datums: p.datums, pmi: p.pmi, measure: p.measure } });
       if (p.model.mesh) S.meshes.set(`${key}:${p.model.quality}`, p.model.mesh);
     }
     return out;
@@ -338,9 +338,34 @@ async function importLinks(b) { // replaces the links, datums, features and call
   save();
   return { problems: got.problems, faces: got.faces, wanted: got.wanted, project: project() };
 }
+// ---------------------------------------------------------------- comparing with another version of the CAD
+// The other version is read next to the open one. The open model only changes in use(), after the user confirmed.
+let other = null;
+const TRY = { revision: 'sample-bracket-rev-b.stp', fixture: 'sample-bracket-on-fixture.stp' };
+export const cadVersions = {
+  tries: TRY,
+  about: () => S.model && { name: S.model.name, quality: S.model.quality, trial: Boolean(S.model.entry.sample || S.model.entry.trial), history: S.model.entry.history || [], jumps: ['before', 'after'].filter((k) => S.steps.has(S.model.entry[k])).map((k) => ({ path: S.model.entry[k], name: S.steps.get(S.model.entry[k]).name, newer: k === 'after' })) },
+  hasWork: () => { const w = S.model?.entry.work; return Boolean(w && (Object.keys(w.links).length || Object.keys(w.datums).length || w.measure?.features?.length || w.measure?.characteristics?.length)); },
+  async read(from, tick) { // from: a file the user chose, or one of the tries
+    if (!S.model) fail(400, 'Open the current CAD first');
+    const file = from.file || await (await grab(TRY[from.try])).blob(); const name = from.file ? from.file.name : TRY[from.try];
+    if (!/\.(stp|step)$/i.test(name)) fail(400, 'Choose a STEP file (.stp or .step)');
+    const entry = { name, file, size: file.size, key: `${name}#${nextId++}`, version: true, updated: true, trial: Boolean(from.try) }; const { quality } = S.model;
+    const mesh = await engine({ cmd: 'load', key: entry.key, file, quality }, tick); other = { entry, mesh, quality };
+    const side = (m, buf) => ({ buf, faces: m.faces, shells: m.shells, quality });
+    return { name, unread: mesh.meta.unread_faces || 0, old: side(S.model.meta, S.model.buf), neu: side(mesh.meta, mesh.buf), fixture: S.model.entry.fixture || [], work: structuredClone({ project: S.model.entry.work.measure, links: S.links, datums: S.datums, pmi: S.pmi }) };
+  },
+  stop() { if (calls.size) stopWorker('Cancelled'); },
+  drop() { other = null; },
+  use({ project: measure, links, datums, pmi, fixture, place, counts }) { // returns the path to load
+    const { entry, mesh, quality } = other; const was = S.model.entry; const path = `version:${nextId++}:${entry.name}`; other = null;
+    Object.assign(entry, { path, before: was.path || was.name, fixture, work: { links, datums, pmi, measure }, history: [...(was.history || []), { from: was.name, to: entry.name, date: new Date().toISOString(), place, counts }] });
+    if (!was.sample) was.version = true; was.after = path; S.steps.set(entry.before, was); S.steps.set(path, entry); S.meshes.set(`${entry.key}:${quality}`, mesh); setUnsaved(true); return path;
+  },
+};
 let openedProject = null;
 const ids = (a) => [...new Set((a || []).map(Number))].sort((x, y) => x - y);
-const listing = (m) => [...m.values()].filter((e) => !e.example).map((e) => ({ name: e.name, path: e.path || e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
+const listing = (m) => [...m.values()].filter((e) => !e.example && !e.version).map((e) => ({ name: e.name, path: e.path || e.name, size_mb: e.sample ? 'Sample ·' : +(e.size / 1e6).toFixed(2), cached: [], has_links: false }));
 
 const routes = [
   ['GET', /^\/api\/meta\/gdt$/, () => ({ kinds: GDT_KINDS.map(([id, label, symbol, datums]) => ({ id, label, symbol, datums })) })],

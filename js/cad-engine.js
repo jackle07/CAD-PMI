@@ -54,6 +54,24 @@ export class CadEngine {
     return counts.length === expected && counts.reduce((a, b) => a + b, 0) === this.map.Extent() ? counts : null;
   }
 
+  // Which shell each face belongs to, as [first face, shell number] runs. Used to tell separate bodies apart.
+  shells() {
+    const { oc } = this;
+    const shellOf = new Map();
+    let n = 0;
+    const ex = new oc.TopExp_Explorer_2(this.shape, oc.TopAbs_ShapeEnum.TopAbs_SHELL, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+    for (; ex.More(); ex.Next(), n++) {
+      const m = new oc.TopTools_IndexedMapOfShape_1();
+      oc.TopExp.MapShapes_1(ex.Current(), oc.TopAbs_ShapeEnum.TopAbs_FACE, m);
+      for (let i = 1; i <= m.Extent(); i++) { const k = this.map.FindIndex(m.FindKey(i)); if (k && !shellOf.has(k)) shellOf.set(k, n); }
+      m.delete();
+    }
+    ex.delete();
+    const runs = [];
+    for (let i = 1; i <= this.map.Extent(); i++) { const s = shellOf.get(i) ?? n++; if (!runs.length || runs[runs.length - 1][1] !== s) runs.push([i, s]); }
+    return runs;
+  }
+
   faceInfo(face) {
     const { oc } = this;
     const T = oc.GeomAbs_SurfaceType;

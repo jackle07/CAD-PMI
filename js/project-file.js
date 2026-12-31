@@ -64,7 +64,7 @@ async function writeProject(p, report = () => {}) {
   const { model: m, drawing: d } = p;
   const about = {
     app: APP, version: PROJECT_VERSION, saved: new Date().toISOString(), units: 'mm',
-    model: m && { name: m.name, file: `cad/${m.name}`, quality: m.quality, view: 1 },
+    model: m && { name: m.name, file: `cad/${m.name}`, quality: m.quality, view: 1, fixture: m.fixture?.length ? m.fixture : undefined, history: m.history },
     drawing: d && { name: d.name, file: `drawing/${d.name}`, page: d.page, marks: d.marks },
     balloon_table: p.prefill, links: p.links, datums: p.datums, pmi: p.pmi, measure: p.measure,
   };
@@ -103,7 +103,8 @@ async function readProject(file, report = () => {}) {
     const p = { model: null, drawing: null, prefill: plain(about.balloon_table), links: plain(about.links), datums: Object.fromEntries(Object.entries(plain(about.datums)).filter(([l]) => datumLabel(l) === l)), pmi: plain(about.pmi), measure: about.measure || null };
     if (about.drawing) p.drawing = { ...about.drawing, file: await open(about.drawing.file) };
     if (about.model) {
-      p.model = { name: about.model.name, quality: about.model.quality, file: await open(about.model.file), mesh: null };
+      const list = (v) => (Array.isArray(v) ? v : []);
+      p.model = { name: about.model.name, quality: about.model.quality, fixture: list(about.model.fixture).filter(Number.isInteger), history: list(about.model.history), file: await open(about.model.file), mesh: null };
       if (about.model.view === 1 && files.has('view/mesh.bin') && files.has('view/meta.json')) {
         const buf = await (await open('view/mesh.bin')).arrayBuffer();
         const meta = JSON.parse(await (await open('view/meta.json')).text());
