@@ -31,11 +31,12 @@ export function parseDimension(text) {
   const hit = GDT_WORDS.find(([w]) => t.toLowerCase().includes(w));
   const word = hit && new RegExp(`${hit[0]}\\w*`, 'i').exec(t)[0];
   const bare = word ? t.replace(word, ' ').replace(/\s+/g, ' ').trim() : t;
-  const frame = new RegExp(`^Ø?\\s*(${NUM})\\s*(?:\\(?([MLFT])\\)?)?((?:\\s+[A-H]){1,3})$`).exec(bare);
+  const D = word ? '[A-HJKNQRU-WYZ]' : '[A-H]'; // datum letters: all of them only when a GD&T word is there too
+  const frame = new RegExp(`^Ø?\\s*(${NUM})\\s*(?:\\(?([MLFT])\\)?)?((?:\\s+${D}){1,3})$`).exec(bare);
   if (word || frame) { // a feature control frame; its symbol is often a drawing and not text
     const v = new RegExp(`Ø?\\s*${NUM}(?:\\s*\\([MLFT]\\))?`).exec(bare);
     if (frame) row.text_on_drawing = `${word ? `${word} ` : ''}${/^Ø/.test(bare) ? 'Ø' : ''}${frame[1]}${frame[2] ? ` (${frame[2]})` : ''}${frame[3].replace(/\s+/g, ' ')}`;
-    row.tolerance = frame ? row.text_on_drawing.replace(/(\s+[A-H])+$/, '').replace(word || '', '').trim() : v ? v[0].trim() : '';
+    row.tolerance = frame ? row.text_on_drawing.replace(/(\s+[A-Z])+$/, '').replace(word || '', '').trim() : v ? v[0].trim() : '';
     row.gdt = true;
     return row;
   }
