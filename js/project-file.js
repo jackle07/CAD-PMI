@@ -5,6 +5,8 @@
 //   cad/<name>.stp          the STEP file as it was opened
 //   drawing/<name>.pdf      the drawing as it was opened
 //   view/mesh.bin, meta.json, faces.bin   the 3D view as it was read, so a large model does not have to be read again
+import { datumLabel } from './project-core.js';
+
 const PROJECT_VERSION = 1; // raise it when an older app could not read the file correctly
 const APP = 'cad-pmi-studio';
 const enc = new TextEncoder();
@@ -129,7 +131,7 @@ async function readProject(file, report = () => {}) {
     const about = JSON.parse(await (await open('project.json')).text());
     if (about.app !== APP) throw new Error(NOT_OURS);
     if (!(about.version <= PROJECT_VERSION)) throw new Error('This project was saved by a newer version of this app. Reload the page to get the newest version, then try again.');
-    const p = { model: null, drawing: null, prefill: plain(about.balloon_table), links: plain(about.links), datums: plain(about.datums), pmi: plain(about.pmi), measure: about.measure || null };
+    const p = { model: null, drawing: null, prefill: plain(about.balloon_table), links: plain(about.links), datums: Object.fromEntries(Object.entries(plain(about.datums)).filter(([l]) => datumLabel(l) === l)), pmi: plain(about.pmi), measure: about.measure || null };
     if (about.drawing) p.drawing = { ...about.drawing, file: await open(about.drawing.file) };
     if (about.model) {
       p.model = { name: about.model.name, quality: about.model.quality, file: await open(about.model.file), mesh: null };

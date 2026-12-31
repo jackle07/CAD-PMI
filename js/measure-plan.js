@@ -601,6 +601,8 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   if (baseSys && !base) throw new Error(`The coordinate system ${baseSys.name} cannot be used: ${systems[0].fail}`);
   const chars = []; const calcs = []; const x4 = (v) => num(v, 4);
   const datumOf = new Map(Object.entries(project.datums).map(([l, d]) => [l, entity(d.featureId)]));
+  const datName = datumNames(Object.keys(project.datums)); const long = Object.keys(project.datums).filter((l) => l.length > 1);
+  if (long.length) note('warning', null, `datum ${long.join(', ')} has a label of more than one letter. Check after the import that your CMM software took it`);
   for (const c of project.characteristics) {
     const who = charName(c); const bad = checkCharacteristic(project, c);
     const stop = bad.filter((m) => !m.startsWith('the CAD value')); if (stop.length) { note('error', who, `left out: ${stop.join(', ')}`); continue; }
@@ -635,7 +637,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   function gdtChars(c, who, from, push) {
     const g = c.gdt; const { kind } = c; const value = toFloat(g.value); const refs = g.refs.filter(Boolean);
     const missing = refs.filter((l) => !datumOf.get(l)); if (missing.length) { note('error', who, `left out because datum ${missing.join(', ')} is not measured`); return; }
-    const mat = { M: 'MMC', L: 'LMC' }[g.mod] || 'RFS'; const v = x4(value); const dat = refs.map((l) => `,DAT(${l})`).join('');
+    const mat = { M: 'MMC', L: 'LMC' }[g.mod] || 'RFS'; const v = x4(value); const dat = refs.map((l) => `,DAT(${datName.get(l)})`).join('');
     if (['F', 'T'].includes(g.mod)) note('warning', who, `the (${g.mod}) modifier is not written`);
     const both = `${x4(-value / 2)},${x4(value / 2)}`;
     for (const f of from) {
@@ -741,7 +743,7 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
 
   let length = 0; let prev = null; const path = [];
   for (const s of steps) if (s.t === 'goto') { path.push(s.p); if (prev) length += dist(prev, s.p); prev = s.p; }
-  return { options: o, base, systems: systems.filter((x) => !x.fail), features: order, all: features, built, chars, calcs, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, feature })),
+  return { options: o, base, systems: systems.filter((x) => !x.fail), features: order, all: features, built, chars, calcs, datums: [...datumOf].filter(([, f]) => f).map(([letter, feature]) => ({ letter, dat: datName.get(letter), feature })),
     sensors, steps, path, notes, stats: { features: order.length, constructed: built.length, chars: chars.length, points: order.reduce((n, f) => n + f.hits.length, 0), length } };
 }
 const collinear = (hits) => { // true when the points cannot define a plane
@@ -752,6 +754,15 @@ const s0Dir = (a, d) => Math.abs(dot(a, d));
 
 // ---------------------------------------------------------------- names
 export const cleanName = (s) => String(s).toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 32);
+
+// Datum labels in the program. A letter stays as it is, other text becomes capitals, digits and _.
+function datumNames(labels) {
+  const used = new Set(); const names = new Map();
+  for (const l of [...labels].sort((a, b) => a.length - b.length)) {
+    const b = cleanName(l).replace(/^(?=\d)/, 'D'); let name = b; let i = 1; while (used.has(name)) name = `${b}_${++i}`; used.add(name); names.set(l, name);
+  }
+  return names;
+}
 
 // CMM names: capitals, digits and _, each used once.
 export function assignNames(plan) {
@@ -816,9 +827,10 @@ export function toDmis(plan, names, partName) {
   }
   w('$$ --- Characteristics');
   for (const c of plan.chars) w(`T(${names.chars.get(c)})=${c.body}`);
+  plan.datums.filter((d) => d.dat !== d.letter).forEach((d) => w(`$$ Datum ${d.dat} is labelled ${d.letter}`));
   w('$$ --- Measuring path');
   // coordinate systems, with DATDEF for a first feature that is not a datum yet
-  const letters = new Set(plan.datums.map((d) => d.letter)); const spare = [...'ZYXWVUTSRQPNMLKJHGFEDCBA'].filter((l) => !letters.has(l)); const labels = new Map(plan.datums.map((d) => [d.feature, d.letter]));
+  const letters = new Set(plan.datums.map((d) => d.dat)); const spare = [...'ZYXWVUTSRQPNMLKJHGFEDCBA'].filter((l) => !letters.has(l)); const labels = new Map(plan.datums.map((d) => [d.feature, d.dat]));
   const writeSystem = (x) => {
     const D = `D(${sysName.get(x)})`; const { sys, frame } = x; const f = (id) => [...plan.features, ...plan.built].find((q) => q.id === id);
     const way = (q, axis) => `${dot(q.axis, frame['xyz'['XYZ'.indexOf(axis[1])]]) < 0 ? '-' : ''}${axis[1]}DIR`; const a = f(sys.spatial.featureId); const s1 = sys.spatial.axis[1];
@@ -851,7 +863,7 @@ export function toDmis(plan, names, partName) {
       index++;
     } else if (s.t === 'end') {
       if (s.f.kind !== 'points') w('ENDMES');
-      plan.datums.filter((d) => d.feature === s.f && s.f.kind !== 'points').forEach((d) => w(`DATDEF/FA(${F(s.f)}),DAT(${d.letter})`));
+      plan.datums.filter((d) => d.feature === s.f && s.f.kind !== 'points').forEach((d) => w(`DATDEF/FA(${F(s.f)}),DAT(${d.dat})`));
       isDone.add(s.f); if (!baseDone && plan.base.features.every(madeOf)) { plan.base.features.filter((f) => f.op).forEach(writeBuilt); writeSystem(plan.base); baseDone = true; }
     }
   }
@@ -863,7 +875,7 @@ export function toDmis(plan, names, partName) {
       dropline: `PERPTO,${a[lineAt]},THRU,${a[1 - lineAt]}`, square: `PERPTO,${a[planeAt]},THRU,${a[1 - planeAt]}`, tangent: `TANTO,${a.join(',')}`, conedistance: `CONE,DIST,${num(Number(f.params?.distance ?? 0), 4)},${a[0]}`, parallel: `PARTO,${a[0]},THRU,${a[1]}`, perpendicular: `PERPTO,${a[0]},THRU,${a[1]}`,
       axis: `PROJLI,${a[0]}`, center: `MOVEPT,${a[0]},0,0,0`, coneat: `CONE,DIAM,${num(f.params?.diameter ?? 0, 4)},${a[0]}`, apex: `VERTEX,${a[0]}` }[f.op];
     if (!f.from.length) w(`$$ ${F(f)} is theoretical, from the FEAT line above`); else w(`CONST/${type},F(${F(f)}),${how}`);
-    plan.datums.filter((d) => d.feature === f).forEach((d) => w(`DATDEF/FA(${F(f)}),DAT(${d.letter})`));
+    plan.datums.filter((d) => d.feature === f).forEach((d) => w(`DATDEF/FA(${F(f)}),DAT(${d.dat})`));
   }
   if (plan.built.some((f) => !written.has(f))) w('$$ --- Constructed features');
   plan.built.forEach(writeBuilt); plan.systems.filter((x) => !x.base).forEach(writeSystem);

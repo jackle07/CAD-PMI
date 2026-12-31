@@ -42,3 +42,17 @@ export function ask(title, lines, yes, no = 'Cancel', look = 'btn-danger') {
     b1.onclick = () => done(false); b2.onclick = () => done(true); row.append(b1, b2); body.append(row); box.append(head, body); back.append(box); document.body.append(back); window.addEventListener('keydown', key, true); b1.focus();
   });
 }
+
+// Asks for one line of text. check(text) returns the text to use, or { error }. Resolves to null when the user cancels.
+export function askText(title, hint, value, check, yes = 'OK') {
+  return new Promise((ok) => {
+    const make = (tag, props) => Object.assign(document.createElement(tag), props); const before = document.activeElement;
+    const back = make('div', { className: 'modal-backdrop' }); const box = make('form', { className: 'modal modal-small' }); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', title); box.noValidate = true;
+    const head = make('div', { className: 'modal-header' }); head.append(make('h3', { textContent: title })); const body = make('div', { className: 'modal-body' });
+    const input = make('input', { className: 'input', type: 'text', value, autocomplete: 'off' }); input.setAttribute('aria-label', title); const note = make('p', { className: 'muted-xs mt-sm', textContent: hint });
+    const done = (v) => { back.remove(); window.removeEventListener('keydown', key, true); before?.focus?.({ preventScroll: true }); ok(v); }; const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
+    const no = make('button', { className: 'btn', textContent: 'Cancel', type: 'button' }); no.onclick = () => done(null); const row = make('div', { className: 'field-row unsaved-actions' }); row.append(no, make('button', { className: 'btn btn-primary', textContent: yes, type: 'submit' }));
+    box.addEventListener('submit', (e) => { e.preventDefault(); const v = check(input.value); if (v?.error) { note.textContent = v.error; note.style.color = 'var(--red)'; input.focus(); } else done(v); });
+    body.append(input, note, row); box.append(head, body); back.append(box); document.body.append(back); window.addEventListener('keydown', key, true); input.focus(); input.select();
+  });
+}
