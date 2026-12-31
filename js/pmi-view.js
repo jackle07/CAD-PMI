@@ -70,7 +70,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   let geomFor = null;
   let callouts = [];
   let views = [];
-  let active = 'all'; // 'all', 'sel' (only what is selected) or a view id
+  let active = 'all'; // 'all', 'sel' (only what is selected, set by selecting) or a view id
   let want = []; // keys that were selected, also when their callout is not there yet
   let chosen = new Set(); // the selected callouts
   let picked = null; // the callout that can be edited, when one is selected
@@ -82,6 +82,17 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     want = keys;
     chosen = new Set(keys.filter((k) => callouts.some((c) => c.key === k)));
     picked = chosen.size === 1 ? [...chosen][0] : null;
+  };
+  // Selecting shows only what is selected. Clearing the selection brings back what was shown before.
+  let before = 'all';
+  const select = (keys) => {
+    pick(keys);
+    if (keys.length && active !== 'sel') { before = active; active = 'sel'; }
+    settle();
+  };
+  const settle = () => {
+    const known = (id) => id === 'all' || views.some((v) => v.id === id);
+    if (active === 'sel' ? !want.length : !known(active)) active = known(before) && active === 'sel' ? before : 'all';
   };
   const visible = (c) => {
     if (c.hidden) return false;
@@ -170,12 +181,12 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       b.addEventListener('click', () => show(id));
       bar.append(b);
     };
-    button('all', `All ${callouts.filter((c) => !c.hidden).length}`, 'Show every callout');
-    button('sel', chosen.size > 1 ? `Selected ${chosen.size}` : 'Selected', 'Show only the PMI of the selected balloon or characteristic');
+    button('all', `All ${callouts.filter((c) => !c.hidden).length}`, 'Show all PMI again');
+    if (want.length) button('sel', chosen.size > 1 ? `Selected ${chosen.size}` : 'Selected', 'Show only the PMI of the selected balloon or characteristic');
     for (const v of views) button(v.id, `${v.name} ${v.items.length}`, `Turn to this view and show its ${v.items.length} callout(s)`);
     if (active === 'sel') {
       const now = callouts.filter((c) => chosen.has(c.key));
-      const note = !want.length ? 'Select a balloon or characteristic' : !now.length ? 'No PMI for this one yet' : now.every((c) => c.hidden) ? 'Its PMI is hidden' : '';
+      const note = !now.length ? 'No PMI for this one yet' : now.every((c) => c.hidden) ? 'Its PMI is hidden' : '';
       if (note) { const s = document.createElement('span'); s.className = 'muted-xs'; s.textContent = note; bar.append(s); }
       // Seen from the side a callout cannot be read, so offer the view it was made for.
       const flat = now.length === 1 && !note && Math.abs(facing(now[0])) < SLANT && allViews(pmi).find((v) => v.id === now[0].view);
@@ -211,8 +222,8 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
       callouts = buildCallouts({ links: state.links, extra, dims, datums: state.datums, faces: state.pmiFaces, geom, pmi });
       views = pmiViews(callouts, pmi, geom);
     }
-    if (!['all', 'sel'].includes(active) && !views.some((v) => v.id === active)) active = 'all';
     pick(want);
+    settle();
   }
   function redraw() { layout(); draw(); renderBar(); }
 
@@ -317,7 +328,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     controls.enabled = true;
     if (d.moved) commit();
     else {
-      pick([d.key]);
+      select([d.key]);
       draw();
       renderBar();
       onSelect(d.key);
@@ -330,7 +341,7 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
   $('btn-pmi-place').addEventListener('click', () => setMode('place'));
   $('btn-pmi-add').addEventListener('click', () => setMode('add'));
   $('btn-pmi-reset').addEventListener('click', () => { delete pmi.items[callouts.find((c) => c.key === picked)?.head]; delete pmi.items[picked]; mode = null; commit(); });
-  $('btn-pmi-hide').addEventListener('click', () => { item(picked).hidden = true; pick([]); commit(); });
+  $('btn-pmi-hide').addEventListener('click', () => { item(picked).hidden = true; select([]); commit(); });
   $('btn-pmi-unhide').addEventListener('click', () => { Object.values(pmi.items).forEach((i) => delete i.hidden); commit(); });
   $('sel-pmi-view').addEventListener('change', (e) => {
     const it = item(picked);
@@ -379,9 +390,9 @@ export function createPmiView({ state, scene, camera, controls, dom, $, hitAt, f
     refresh,
     setQuiet(on) { quiet = on; draw(); },
     // 'Selected' stays on when the part is turned to another side.
-    showView(id) { if (active === 'sel') { const v = views.find((x) => x.id === id); if (v) flyTo(v); return; } if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
+    showView(id) { if (active === 'sel') { const v = views.find((x) => x.id === id); before = v ? id : 'all'; if (v) flyTo(v); return; } if (views.some((v) => v.id === id)) show(id); else { active = 'all'; draw(); renderBar(); } },
     setExtra(links, measured = {}) { if (JSON.stringify([links, measured]) === JSON.stringify([extra, dims])) return null; extra = links; dims = measured; return refresh(); },
-    select(...keys) { pick(keys); mode = null; draw(); renderBar(); },
+    select(...keys) { select(keys); mode = null; draw(); renderBar(); },
     // What the AP242 export needs, as plain data.
     exportData: () => ({ callouts: callouts.filter((c) => !c.hidden), views, extra, dims }),
     debug: () => ({ callouts, views, pmi }),
