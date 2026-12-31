@@ -599,6 +599,10 @@ export async function buildPlan({ mesh, faces, project, options = {}, onProgress
   };
   const baseSys = systemById(project, project.system); const base = baseSys ? useSystem(baseSys) : null;
   if (baseSys && !base) throw new Error(`The coordinate system ${baseSys.name} cannot be used: ${systems[0].fail}`);
+  const typed = project.characteristics.map((c) => (c.name ? charLabelOf(c.name).toUpperCase() : ''));
+  const twice = project.characteristics.filter((c, i) => c.name && typed.indexOf(typed[i]) !== i).map((c) => c.name);
+  [...new Set(twice)].slice(0, 20).forEach((n) => note('warning', n, 'is used by more than one characteristic, so the later ones get a number at the end in the program'));
+  project.characteristics.filter((c) => c.name && charLabelOf(c.name) !== c.name).slice(0, 20).forEach((c) => note('warning', c.name, `is written as ${charLabelOf(c.name)} in the program, because spaces and special signs can break a DMIS name`));
   const chars = []; const calcs = []; const x4 = (v) => num(v, 4);
   const datumOf = new Map(Object.entries(project.datums).map(([l, d]) => [l, entity(d.featureId)]));
   const datName = datumNames(Object.keys(project.datums)); const long = Object.keys(project.datums).filter((l) => l.length > 1);
@@ -764,20 +768,23 @@ function datumNames(labels) {
   return names;
 }
 
-// CMM names: capitals, digits and _, each used once.
+// A characteristic keeps its name as typed. Only what would break a DMIS label is replaced: anything but letters, digits, _ - and .
+export const charLabelOf = (s) => String(s).trim().replace(/[^A-Za-z0-9_.-]+/g, '_');
+
+// CMM names: features in capitals, digits and _. Each is used once.
 export function assignNames(plan) {
-  const make = (items, nameOf) => {
+  const make = (items, nameOf, tidy = cleanName) => {
     const used = new Set(); const names = new Map();
     for (const x of items) {
-      const b = cleanName(nameOf(x)) || 'ITEM'; let name = b; let i = 1;
-      while (used.has(name)) name = `${b.slice(0, 28)}_${++i}`;
-      used.add(name); names.set(x, name);
+      const b = tidy(nameOf(x)) || 'ITEM'; let name = b; let i = 1;
+      while (used.has(name.toUpperCase())) name = `${tidy === cleanName ? b.slice(0, 28) : b}_${++i}`;
+      used.add(name.toUpperCase()); names.set(x, name);
     }
     return names;
   };
   const several = new Map(); plan.chars.forEach((c) => several.set(c.who, (several.get(c.who) || 0) + 1));
   const seen = new Map(); const nth = (c) => { seen.set(c.who, (seen.get(c.who) || 0) + 1); return `${c.who}_${seen.get(c.who)}`; };
-  return { features: make([...plan.features, ...plan.built], (f) => f.name), chars: make(plan.chars, (c) => (several.get(c.who) > 1 ? nth(c) : c.who)) };
+  return { features: make([...plan.features, ...plan.built], (f) => f.name), chars: make(plan.chars, (c) => (several.get(c.who) > 1 ? nth(c) : c.who), charLabelOf) };
 }
 
 // ---------------------------------------------------------------- DMIS
@@ -903,7 +910,7 @@ export function toCsv(plan, names) {
     const f = c.features[0];
     rows.push([names.chars.get(c), c.balloon, c.code, names.features.get(f), names.features.get(c.features[1]), c.nominal, c.lower, c.upper, (c.refs || []).join(' '), c.mod, ...place(f), c.src.text]);
   }
-  for (const c of plan.calcs) rows.push([cleanName(charName(c)), c.balloon, 'CALC', c.expr, '', c.nominal, ...(parseToleranceStrict(c.tolerance) || ['', '']).map((v, i) => (i || v === '' ? v : -v)), ...Array(12).fill(''), c.text]);
+  for (const c of plan.calcs) rows.push([charLabelOf(charName(c)), c.balloon, 'CALC', c.expr, '', c.nominal, ...(parseToleranceStrict(c.tolerance) || ['', '']).map((v, i) => (i || v === '' ? v : -v)), ...Array(12).fill(''), c.text]);
   for (const f of [...plan.features, ...plan.built].filter((x) => !plan.chars.some((c) => c.features.includes(x)))) {
     rows.push(['', '', f.datums.length ? 'DATUM' : 'FEATURE', names.features.get(f), '', '', '', '', f.datums.join(' '), '', ...place(f), '']);
   }
