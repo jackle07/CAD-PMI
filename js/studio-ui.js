@@ -615,10 +615,11 @@ export function initMeasureUi({ state, scene, camera, renderer, apiJson, toast, 
   window.addEventListener('pointerdown', () => { pressing = true; }, true);
   const released = () => setTimeout(() => { pressing = false; if (late) { late = false; render(); } }, 0);
   window.addEventListener('pointerup', released, true); window.addEventListener('pointercancel', released, true);
-  let told = ''; // the characteristics that were selected last, so that their callouts are selected too
+  let told = ''; let toldIds = ''; // the characteristics that were selected last, so that their callouts are selected too
   function tellChars() {
-    const list = (cur ? [current()] : csel.map((id) => project.characteristics.find((c) => c.id === id))).map((c) => (c.balloon ? `b${c.balloon}` : `c${c.id}`)); const key = list.join();
-    if (key !== told) { told = key; onSelectChars?.(list); }
+    const now = cur ? [current()] : csel.map((id) => project.characteristics.find((c) => c.id === id)); const ids = now.map((c) => c.id).join();
+    const list = now.map((c) => (c.balloon ? `b${c.balloon}` : `c${c.id}`)); const key = list.join(); if (key === told && ids === toldIds) return;
+    const other = ids !== toldIds; told = key; toldIds = ids; onSelectChars?.(list, other); // not other: the same ones got another number
   }
   function render() {
     if (pressing) { late = true; return; }

@@ -631,7 +631,12 @@ function centerOnBalloon(b) {
   if (!b) return;
   const vw = pdfVp.clientWidth;
   const vh = pdfVp.clientHeight;
-  state.pdfZoom = Math.max(state.pdfZoom, 0.8);
+  // Close enough to read the text beside the balloon, but never zoomed out by it.
+  const meta = state.pdf.pages[state.pdfPage];
+  const whole = Math.min(vw / meta.width, vh / meta.height);
+  const near = Math.min(5, Math.max(whole * 2, Math.min(whole * 12, 18 / b.r)));
+  state.pdfZoom = Math.max(state.pdfZoom, near);
+  pdfUserMoved = true; // a changed window size must not zoom out again
   state.pdfPanX = vw / 2 - b.cx * state.pdfZoom;
   state.pdfPanY = vh / 2 - b.cy * state.pdfZoom;
   applyPdfTransform();
@@ -1228,6 +1233,18 @@ $('btn-clear-to').addEventListener('click', () => {
   renderPickedChips();
 });
 
+// Turns the drawing to a balloon and marks it.
+const balloonOnDrawing = (n) => state.pdf?.pages.flatMap((p) => p.balloons.map((b) => ({ page: p.page, b }))).find((x) => x.b.n === n);
+async function showBalloon(n) {
+  const at = balloonOnDrawing(n);
+  if (!at) return;
+  state.curBalloon = n;
+  $('inp-go-balloon').value = n;
+  if (at.page !== state.pdfPage) await showPdfPage(at.page, at.b);
+  else { centerOnBalloon(at.b); renderPdfOverlays(); }
+}
+
+let fromBalloon = null; // the balloon the user clicked last. Its characteristic, also a new one, must not move the drawing under the mouse
 async function selectBalloon(n, center = false, zoom = true) {
   state.curBalloon = n;
   $('cur-balloon-badge').textContent = `#${n}`;
@@ -1307,7 +1324,8 @@ async function selectBalloon(n, center = false, zoom = true) {
   if (zoom && existing && (state.picked.size || state.pickedTo.size)) {
     zoomToFaces([...state.picked, ...state.pickedTo]);
   }
-  measureUi.select(n);
+  fromBalloon = n;
+  await measureUi.select(n);
 }
 
 // Coaxial finder
@@ -1939,7 +1957,13 @@ const measureUi = initMeasureUi({
   onChange: () => { measureStore.changed(); showUnballooned(); showSystem(); if (state.pdf) showBalloonBar(); },
   showOnDrawing: (n) => selectBalloon(n, true, false),
   onQuiet: (on) => pmiView.setQuiet(on),
-  onSelectChars: (keys) => pmiView.select(...keys),
+  onSelectChars: (keys, other) => {
+    pmiView.select(...keys);
+    const n = keys.length === 1 && keys[0][0] === 'b' ? Number(keys[0].slice(1)) : null;
+    const known = n === fromBalloon;
+    fromBalloon = null;
+    if (n && other && !known) showBalloon(n).catch((e) => toast(e.message, 'err'));
+  },
   showCallout: (c) => { pmiView.showView('all'); pmiView.select(c.balloon ? `b${c.balloon}` : `c${c.id}`); },
 });
 
