@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { FreeControls } from './js/free-controls.js';
 import { createAxes, initLayout } from './js/layout.js';
 import { showMenu } from './js/context-menu.js';
 import { BALLOON_COLORS, balloonSize, numberSize, parseDimension } from './js/balloons.js';
@@ -144,9 +144,9 @@ vpEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100000);
-const controls = new OrbitControls(camera, renderer.domElement);
+const controls = new FreeControls(camera, renderer.domElement); // no fixed upright axis
 controls.enableDamping = true;
-controls.dampingFactor = 0.08;
+controls.dampingFactor = 0.2;
 
 // Crisp 3-point CAD lighting
 scene.add(new THREE.AmbientLight(0xdbeafe, 0.65));
@@ -484,14 +484,15 @@ function fitModel(view = 'iso') {
   const dirs = {
     iso: new THREE.Vector3(1, 0.75, 1).normalize(),
     front: new THREE.Vector3(0, 0, 1),
-    top: new THREE.Vector3(0, 1, 0.001).normalize(),
+    top: new THREE.Vector3(0, 1, 0),
     right: new THREE.Vector3(1, 0, 0),
   };
   const d = view.n ? new THREE.Vector3(...view.n) : dirs[view] || dirs.iso;
-  if (view.n && Math.abs(d.y) > 0.9999) d.addScaledVector(new THREE.Vector3(...view.up), -0.001).normalize();
   camera.near = Math.max(r * 0.001, 0.01);
   camera.far = r * 80;
   cancelCameraAnim();
+  controls.stop();
+  camera.up.set(...(view.up || (view === 'top' ? [0, 0, -1] : [0, 1, 0]))); // upright again
   camera.position.copy(c).addScaledVector(d, dist);
   controls.target.copy(c);
   camera.updateProjectionMatrix();
@@ -558,6 +559,7 @@ function zoomToFaces(faceIds, instant = false) {
     controls.target.copy(center);
     controls.update();
   } else {
+    controls.stop();
     camAnim = {
       fromPos: camera.position.clone(),
       toPos,

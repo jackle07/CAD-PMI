@@ -516,3 +516,6 @@ body.arranging { user-select: none; } body.arranging .pane > :not(.pane-header):
 .cmp-foot { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); } .cmp-gap { flex: 1; }
 @media (max-width: 860px) { .cmp-main { flex-direction: column; } .cmp-side { width: auto; height: 45%; border-right: 0; border-bottom: 1px solid var(--border); } .cmp-foot { flex-wrap: wrap; } .cmp-gap { display: none; } }
 @media (max-width: 1700px) { .brand .badge { display: none; } } @media (max-width: 1500px) { .topbar .status-pill { max-width: 150px; } } .brand-title { white-space: nowrap; }
+
+/* The circle to drag around while the model is rolled */
+.roll-ring { position: absolute; border: 1px dashed rgba(148, 163, 184, 0.55); border-radius: 50%; pointer-events: none; z-index: 1; }
